@@ -93,7 +93,7 @@ func TestRunStartsTheSandboxThenExecsThroughTheEntrypointAndPropagatesTheExitCod
 		t.Fatalf("want exit 42, got %v", err)
 	}
 	lines := calls(t, log)
-	up, ex := firstIndex(lines, " up -d --wait"), firstIndex(lines, " exec -T agent")
+	up, ex := firstIndex(lines, " up -d --remove-orphans --wait"), firstIndex(lines, " exec -T agent")
 	if up < 0 || ex < 0 || up > ex {
 		t.Fatalf("up must come before exec:\n%s", strings.Join(lines, "\n"))
 	}
@@ -389,7 +389,7 @@ func TestUpAlwaysBuildsTheAgentImageBeforeStarting(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := calls(t, log)
-	b, u := firstIndex(lines, " build"), firstIndex(lines, " up -d --wait")
+	b, u := firstIndex(lines, " build"), firstIndex(lines, " up -d --remove-orphans --wait")
 	if b < 0 || u < 0 || b > u {
 		t.Fatalf("build must run before up so a stale image is never reused:\n%s", strings.Join(lines, "\n"))
 	}

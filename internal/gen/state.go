@@ -107,6 +107,12 @@ type OverrideInputs struct {
 	Mounts []Mount
 	// Secrets are mounted from absolute host paths (already ~-expanded by the caller).
 	SecretSources map[string]string
+	// MCPSources are the MCP servers' secret and CA files, keyed "<server>/<secret>" and
+	// "<server>/ca_file", already ~-expanded.
+	MCPSources map[string]string
+	// MCPClientDir is the host directory holding the agent's MCP client configuration, as a
+	// compose expression; empty when no MCP servers are declared.
+	MCPClientDir string
 }
 
 // Override renders compose.override.yaml.
@@ -131,7 +137,17 @@ func Override(in OverrideInputs) (File, error) {
 		Secrets   []SecretMount
 		HideState bool
 		StateRel  string
+		MCPClient string
+		MCPMounts []MCPServiceMounts
 	}{Secrets: secrets, HideState: bind, StateRel: StateDirRel}
+	if len(c.MCP.Servers) > 0 {
+		mounts, err := mcpMounts(c, in.MCPSources)
+		if err != nil {
+			return File{}, err
+		}
+		view.MCPMounts = mounts
+		view.MCPClient = in.MCPClientDir
+	}
 	if bind {
 		view.Mounts = in.Mounts
 	}

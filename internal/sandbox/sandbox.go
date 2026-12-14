@@ -201,7 +201,8 @@ func Up(ctx context.Context, e Env, root string, o UpOptions) (*UpResult, error)
 	if timeout <= 0 {
 		timeout = 2 * time.Minute
 	}
-	args := []string{"up", "-d", "--wait", "--wait-timeout", strconv.Itoa(int(timeout.Seconds()))}
+	// --remove-orphans: an MCP server removed from config must not keep running (ADR 0011).
+	args := []string{"up", "-d", "--remove-orphans", "--wait", "--wait-timeout", strconv.Itoa(int(timeout.Seconds()))}
 	code, err = p.Run(ctx, compose.Streams{Out: e.logw(), Err: e.logw()}, args...)
 	if err != nil {
 		return nil, err

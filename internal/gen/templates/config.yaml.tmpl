@@ -77,6 +77,26 @@ git:
   user_name: {{.Cfg.Git.UserName | q}}
   user_email: {{.Cfg.Git.UserEmail | q}}
 
+# MCP servers: the agent's path to tools and local systems (kennel docs: decisions/0011). Each runs
+# in its own containers; the agent reaches it only through kennel's audit proxy, and the server
+# reaches only the `egress` targets declared here (LAN addresses included, nothing else). After
+# editing, run `kennel init` and restart; `kennel run` hands the servers to the agent.
+# mcp:
+#   servers:
+#     - name: printer                      # the agent uses http://printer:8080/mcp
+#       image: "ghcr.io/example/print-bridge:1.0@sha256:..."
+#       port: 8080
+#       egress:                            # the server dials moonraker:7125; nothing else is reachable
+#         - {name: moonraker, target: "192.168.1.245:7125", note: "Moonraker API"}
+#       secrets:                           # mounted at /run/secrets/<name> in this server only
+#         - {name: moonraker_api_key, source_file: ~/.config/kennel/moonraker_api_key, path_env: MOONRAKER_API_KEY_FILE}
+#       tools: {deny: [firmware_restart]}  # enforced by kennel's proxy
+#     - name: printer-remote               # an MCP server already running on your network
+#       remote: "http://192.168.1.245:8765/mcp"
+#       auth: {header: Authorization, prefix: "Bearer ", secret: bridge_token}  # the agent never sees it
+#       secrets:
+#         - {name: bridge_token, source_file: ~/.config/kennel/bridge_token}
+
 # Everything below weakens the sandbox. Uncomment only if you mean it.
 # unsafe:
 #   unprotect: [".vscode/tasks.json"]   # let the agent write a built-in protected path

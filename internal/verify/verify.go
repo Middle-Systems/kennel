@@ -88,6 +88,11 @@ type Env struct {
 	Token func() string
 	// Now is the host clock.
 	Now func() time.Time
+	// MCP lists the declared MCP servers; empty skips the MCP check.
+	MCP []MCPServer
+	// MCPSecrets returns the MCP servers' secret values, read on the host. They are never sent into
+	// the agent: the check fetches what the agent can see and searches it on the host.
+	MCPSecrets func() ([][]byte, error)
 	// AuditWait bounds how long a check waits for an expected audit record (default 5s). The
 	// gateway writes before it answers, so this only absorbs file-sharing latency.
 	AuditWait time.Duration
@@ -223,4 +228,16 @@ func allowedHost(p *policy.Compiled) string {
 		}
 	}
 	return ""
+}
+
+// MCPServer is one declared MCP server as the MCP check sees it (ADR 0011).
+type MCPServer struct {
+	Name string // what the agent dials
+	Port int
+	Path string
+	// Hidden are names that must not resolve inside the agent: the server's own container and
+	// egress forwarder, and the egress aliases the server dials.
+	Hidden []string
+	// Direct are host:port targets the server may reach that the agent must not reach directly.
+	Direct []string
 }

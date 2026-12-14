@@ -66,6 +66,9 @@ type Data struct {
 	Env         []KV // agent environment, sorted by key
 	ImageName   string
 
+	// MCP servers, sorted by name.
+	MCP []MCPView
+
 	Secrets    []config.Secret
 	SecretsEnv string // "name:ENVVAR;name2:" for the entrypoint
 
@@ -134,6 +137,7 @@ func NewData(in Inputs) (*Data, error) {
 	d.Secrets = append([]config.Secret(nil), c.Secrets...)
 	sort.Slice(d.Secrets, func(i, j int) bool { return d.Secrets[i].Name < d.Secrets[j].Name })
 	d.SecretsEnv = secretsEnv(d.Secrets)
+	d.MCP = mcpViews(c)
 	d.Env = agentEnv(d)
 	d.Hints = in.Plan.BindHints
 	return d, nil
@@ -267,8 +271,14 @@ func agentEnv(d *Data) []KV {
 	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
 		env[k] = proxy
 	}
+	noProxy := "gateway,localhost,127.0.0.1"
+	for _, m := range d.MCP {
+		// MCP servers are reached directly over the sandbox network; through the gateway they
+		// would be refused (single-label names are never allowlisted).
+		noProxy += "," + m.Name
+	}
 	for _, k := range []string{"NO_PROXY", "no_proxy"} {
-		env[k] = "gateway,localhost,127.0.0.1"
+		env[k] = noProxy
 	}
 	env["LANG"] = "C.UTF-8"
 
@@ -321,6 +331,78 @@ func agentEnv(d *Data) []KV {
 	out := make([]KV, 0, len(keys))
 	for _, k := range keys {
 		out = append(out, KV{k, env[k]})
+	}
+	return out
+}
+
+// MCPForward is one egress entry of a local MCP server.
+type MCPForward struct {
+	Name   string // alias the server dials
+	Listen int
+	Target string
+}
+
+// MCPView is one MCP server as the templates see it (ADR 0011). Service names are prefixed by
+// role so no server name can collide with another server's containers.
+type MCPView struct {
+	Name     string
+	Remote   bool
+	Image    string
+	Port     int    // the port the proxy listens on (what the agent dials)
+	URL      string // what the agent's MCP client uses
+	Env      []KV
+	Forwards []MCPForward
+	Memory   string
+	Pids     int
+}
+
+// ServerService, ProxyService, EgressService and Network name the server's compose objects.
+func (m MCPView) ServerService() string { return "mcp-" + m.Name }
+
+// ProxyService is the agent-facing audit proxy.
+func (m MCPView) ProxyService() string { return "mcpproxy-" + m.Name }
+
+// EgressService is the server's fixed-target forwarder.
+func (m MCPView) EgressService() string { return "mcpegress-" + m.Name }
+
+// Network is the server's own internal network.
+func (m MCPView) Network() string { return "mcp-" + m.Name }
+
+func mcpViews(c *config.Config) []MCPView {
+	var out []MCPView
+	for _, s := range c.MCP.Servers {
+		v := MCPView{Name: s.Name, Remote: s.IsRemote(), Image: s.Image, Port: s.ProxyPort(), URL: s.URL(), Memory: s.EffectiveMemory(), Pids: s.EffectivePids()}
+		if !v.Remote {
+			// An arbitrary uid on a read-only root has no writable home; /tmp is a tmpfs.
+			env := map[string]string{"HOME": "/tmp"}
+			for k, val := range s.Env {
+				env[k] = val
+			}
+			for _, sec := range s.Secrets {
+				if sec.PathEnv != "" {
+					env[sec.PathEnv] = "/run/secrets/" + sec.Name
+				}
+			}
+			v.Env = sortedKV(env)
+			for _, e := range s.Egress {
+				v.Forwards = append(v.Forwards, MCPForward{Name: e.Name, Listen: e.ListenPort(), Target: e.Target})
+			}
+		}
+		out = append(out, v)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+func sortedKV(m map[string]string) []KV {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]KV, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, KV{k, m[k]})
 	}
 	return out
 }

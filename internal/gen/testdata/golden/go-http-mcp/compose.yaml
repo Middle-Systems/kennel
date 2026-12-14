@@ -1,0 +1,263 @@
+# kennel:generated sha256=878a66705ed897af79727e0f61b32a4d7004d502a7522f64674803a05c5770a9
+# Sandbox topology for go-http (kennel docs: architecture.md).
+#
+#   agent   --sandbox (internal, host-isolated)-->  gateway  --egress-->  internet
+#
+# The agent has no route out: it is attached only to the `sandbox` network, and the only thing on
+# that network is the gateway, which enforces the policy and runs in a separate container the agent
+# cannot modify. Edit .kennel/config.yaml and re-run `kennel init` to change this file.
+#
+# MCP servers (mcp.servers in .kennel/config.yaml) add, per server:
+#
+#   agent --sandbox--> mcpproxy-NAME --mcp-NAME (internal)--> mcp-NAME --> mcpegress-NAME --egress--> declared targets
+#   agent --sandbox--> mcpproxy-NAME --egress--> the one declared remote endpoint             (remote servers)
+#
+# The agent is never on an mcp-NAME network: kennel's proxy (audit, tool filter) is its only way in,
+# and the egress forwarder (fixed targets only) is the server's only way out.
+#
+# The per-session parts (policy, audit log, protected-path mounts, secrets) live in
+# .kennel/state/compose.override.yaml, written by `kennel prepare`. Always pass both files.
+name: kennel-go-http
+
+networks:
+  sandbox:
+    # internal: no route to the internet. gateway_mode_ipv4=isolated: the host takes no address on
+    # this bridge, so the agent cannot reach host services bound to 0.0.0.0 (kennel docs: decisions/0001).
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+  egress: {}
+  mcp-printer:
+    # printer's own network: its MCP server, kennel's proxy in front of it and its egress
+    # forwarder. Internal and host-isolated like `sandbox`; the agent is not on it.
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+
+volumes:
+  agent-home: {}
+
+services:
+  gateway:
+    image: ${KENNEL_GATEWAY_IMAGE:-kennel-gateway:local}
+    command:
+      - "--policy"
+      - "/etc/kennel/policy/policy.json"
+      - "--audit-dir"
+      - "/var/log/kennel"
+      - "--audit-max-size-mb"
+      - "50"
+      - "--audit-max-files"
+      - "5"
+    networks: [sandbox, egress]
+    user: "${KENNEL_UID:-1000}:${KENNEL_GID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 256
+    restart: unless-stopped
+    volumes:
+      # Mount the policy DIRECTORY, never the file: an atomically replaced file would leave a
+      # single-file mount pointing at the old inode and hot reload would silently never fire.
+      - type: bind
+        source: ${KENNEL_STATE:-../.kennel/state}/policy
+        target: /etc/kennel/policy
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${KENNEL_STATE:-../.kennel/state}/audit
+        target: /var/log/kennel
+        bind:
+          create_host_path: false
+
+  agent:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        UID: "${KENNEL_UID:-1000}"
+        GID: "${KENNEL_GID:-1000}"
+    image: kennel-go-http-agent:local
+    networks: [sandbox]
+    depends_on:
+      gateway:
+        condition: service_healthy
+      mcpproxy-printer:
+        condition: service_healthy
+      mcpproxy-printer-remote:
+        condition: service_healthy
+    init: true
+    working_dir: /workspace
+    stdin_open: true
+    tty: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 1024
+    mem_limit: 8g
+    cpus: ${KENNEL_CPUS:-4}
+    read_only: false
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=1g,mode=1777
+    environment:
+      ALL_PROXY: "http://gateway:3128"
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+      DISABLE_AUTOUPDATER: "1"
+      DISABLE_ERROR_REPORTING: "1"
+      DISABLE_TELEMETRY: "1"
+      ENABLE_CLAUDEAI_MCP_SERVERS: "false"
+      GOTOOLCHAIN: "local"
+      HTTPS_PROXY: "http://gateway:3128"
+      HTTP_PROXY: "http://gateway:3128"
+      LANG: "C.UTF-8"
+      NO_PROXY: "gateway,localhost,127.0.0.1,printer,printer-remote"
+      all_proxy: "http://gateway:3128"
+      http_proxy: "http://gateway:3128"
+      https_proxy: "http://gateway:3128"
+      no_proxy: "gateway,localhost,127.0.0.1,printer,printer-remote"
+    volumes:
+      - type: bind
+        source: ${KENNEL_WORKSPACE:-..}
+        target: /workspace
+        bind:
+          create_host_path: false
+      - type: volume
+        source: agent-home
+        target: /home/dev
+
+  # ---- MCP server "printer" (kennel docs: decisions/0011) ----
+  # The agent reaches it only as http://printer:8080/mcp, through kennel's audit proxy.
+  mcpproxy-printer:
+    image: ${KENNEL_GATEWAY_IMAGE:-kennel-gateway:local}
+    entrypoint: ["/kennel", "mcp-proxy"]
+    command: ["--config", "/etc/kennel/mcp/proxy.json", "--audit-dir", "/var/log/kennel", "--audit-max-size-mb", "50", "--audit-max-files", "5"]
+    healthcheck:
+      test: ["CMD", "/kennel", "mcp-proxy", "healthcheck"]
+      interval: 2s
+      timeout: 3s
+      start_period: 3s
+      retries: 3
+    networks:
+      sandbox:
+        aliases: [printer]
+      mcp-printer: {}
+    depends_on:
+      mcp-printer:
+        condition: service_started
+    user: "${KENNEL_UID:-1000}:${KENNEL_GID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 256
+    restart: unless-stopped
+    volumes:
+      - type: bind
+        source: ${KENNEL_STATE:-../.kennel/state}/mcp/printer
+        target: /etc/kennel/mcp
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${KENNEL_STATE:-../.kennel/state}/audit/mcpproxy-printer
+        target: /var/log/kennel
+        bind:
+          create_host_path: false
+
+  mcp-printer:
+    image: "ghcr.io/middlesystems/print-bridge:1.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    # Only on its own network: it can talk to kennel's proxy and egress forwarder, nothing else.
+    networks: [mcp-printer]
+    depends_on:
+      mcpegress-printer:
+        condition: service_healthy
+    # Your uid, not the image's: non-root, and able to read the secret files you own (with every
+    # capability dropped, even root could not read a 0600 file belonging to someone else).
+    user: "${KENNEL_UID:-1000}:${KENNEL_GID:-1000}"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=256m,mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    pids_limit: 256
+    restart: unless-stopped
+    environment:
+      HOME: "/tmp"
+      LOG_LEVEL: "info"
+      MOONRAKER_API_KEY_FILE: "/run/secrets/moonraker_api_key"
+
+  mcpegress-printer:
+    image: ${KENNEL_GATEWAY_IMAGE:-kennel-gateway:local}
+    entrypoint: ["/kennel", "mcp-egress"]
+    command: ["--config", "/etc/kennel/mcp/egress.json", "--audit-dir", "/var/log/kennel", "--audit-max-size-mb", "50", "--audit-max-files", "5"]
+    healthcheck:
+      test: ["CMD", "/kennel", "mcp-egress", "healthcheck"]
+      interval: 2s
+      timeout: 3s
+      start_period: 3s
+      retries: 3
+    networks:
+      mcp-printer:
+        # The names printer dials. Each port relays to one fixed target:
+        #   moonraker:7125 -> 192.168.1.245:7125
+        #   webcam:80 -> 192.168.1.245:80
+        aliases: [moonraker, webcam]
+      egress: {}
+    user: "${KENNEL_UID:-1000}:${KENNEL_GID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 256
+    restart: unless-stopped
+    volumes:
+      - type: bind
+        source: ${KENNEL_STATE:-../.kennel/state}/mcp/printer
+        target: /etc/kennel/mcp
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${KENNEL_STATE:-../.kennel/state}/audit/mcpegress-printer
+        target: /var/log/kennel
+        bind:
+          create_host_path: false
+
+  # ---- MCP server "printer-remote" (kennel docs: decisions/0011) ----
+  # The agent reaches it only as http://printer-remote:8080/mcp, through kennel's audit proxy.
+  mcpproxy-printer-remote:
+    image: ${KENNEL_GATEWAY_IMAGE:-kennel-gateway:local}
+    entrypoint: ["/kennel", "mcp-proxy"]
+    command: ["--config", "/etc/kennel/mcp/proxy.json", "--audit-dir", "/var/log/kennel", "--audit-max-size-mb", "50", "--audit-max-files", "5"]
+    healthcheck:
+      test: ["CMD", "/kennel", "mcp-proxy", "healthcheck"]
+      interval: 2s
+      timeout: 3s
+      start_period: 3s
+      retries: 3
+    networks:
+      sandbox:
+        aliases: [printer-remote]
+      # Remote server: the proxy dials exactly one declared endpoint, nothing a request carries.
+      egress: {}
+    user: "${KENNEL_UID:-1000}:${KENNEL_GID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 256
+    restart: unless-stopped
+    volumes:
+      - type: bind
+        source: ${KENNEL_STATE:-../.kennel/state}/mcp/printer-remote
+        target: /etc/kennel/mcp
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${KENNEL_STATE:-../.kennel/state}/audit/mcpproxy-printer-remote
+        target: /var/log/kennel
+        bind:
+          create_host_path: false

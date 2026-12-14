@@ -23,3 +23,18 @@
   `kennel init` and a restart.
 
 See `threat-model.md` for what this does and does not protect, and `spikes.md` for the evidence.
+
+## MCP servers (ADR 0011)
+
+    agent --sandbox--> mcpproxy-NAME --mcp-NAME (internal)--> mcp-NAME --> mcpegress-NAME --egress--> declared LAN targets
+    agent --sandbox--> mcpproxy-NAME --egress--> one declared remote MCP endpoint
+
+- **mcpproxy-NAME** (`kennel mcp-proxy`): the only way in. Aliased to `NAME` on `sandbox`; one path,
+  one fixed upstream, an audit record per JSON-RPC message, the tool filter, the remote auth header.
+- **mcp-NAME**: your digest-pinned image, on its own internal network only, as the sandbox uid.
+- **mcpegress-NAME** (`kennel mcp-egress`): fixed `name:port -> host:port` relays, the server's only
+  way out.
+- State: `.kennel/state/mcp/NAME/{proxy,egress}.json` (no secret values), the agent's client
+  config `.kennel/state/mcp/agent/mcp.json` (read-only at `/etc/kennel/mcp/mcp.json`; `kennel run`
+  passes `--mcp-config`), audit logs under `.kennel/state/audit/mcpproxy-NAME/` and
+  `mcpegress-NAME/`. Changing a server means `kennel init` and a restart.
