@@ -6,5 +6,6 @@
 - Renamed from the working name `cellwall` to Kennel (`kennel`, `.kennel/`, `KENNEL_*`); MIT licence.
 - MCP servers (`mcp.servers`): local images or remote endpoints behind a per-server audit proxy with a tool filter; fixed-target egress for local servers; `verify` check 13 (ADR 0011).
 - `kennel up` now removes containers of services no longer in the compose file (`--remove-orphans`).
+- Go 1.26.12 (from 1.26.10): fixes GO-2026-7052, -7051, -7049 and -6859 in net/http, which govulncheck reports as reachable from the gateway and the MCP proxy.
 - Every agent image now installs python3: `kennel verify` needs it for its probes, and Go-only (and other) projects failed every check without it.
 - Containers no longer run as your uid (ADR 0012): the gateway and MCP proxies/forwarders run as 65532 and write their audit logs to Docker volumes it owns (read with `kennel logs`, now also `--mcp NAME [--egress]`; `.kennel/state/audit` is no longer written), each MCP server as its own uid (61001, ... or `user:`), and MCP secrets are staged for the reader by a network-less `mcpsecrets-NAME` step instead of mounted.
