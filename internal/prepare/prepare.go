@@ -137,14 +137,13 @@ func Run(opts Options) (*Result, error) {
 		return nil, err
 	}
 	stateDir := filepath.Join(root, filepath.FromSlash(gen.StateDirRel))
-	for _, d := range []string{"policy", "audit"} {
-		if err := os.MkdirAll(filepath.Join(stateDir, d), 0o755); err != nil { //nolint:gosec // the gateway user must be able to read/write these
-			return nil, err
-		}
-	}
-	chownIfRoot(filepath.Join(stateDir, "audit"), uid, gid)
-	if err := grantKennel(cfg, filepath.Join(stateDir, "audit")); err != nil {
+	if err := os.MkdirAll(filepath.Join(stateDir, "policy"), 0o755); err != nil { //nolint:gosec // the gateway user must be able to read this
 		return nil, err
+	}
+	// Audit logs live in Docker volumes owned by kennel's uid (ADR 0012). Logs from before that
+	// change stay where they were; say so, so nobody wonders why they stopped growing.
+	if entries, err := os.ReadDir(filepath.Join(stateDir, "audit")); err == nil && len(entries) > 0 {
+		res.Notes = append(res.Notes, "audit logs now live in Docker volumes and are read with `kennel logs`; older logs are kept in "+gen.StateDirRel+"/audit (delete them when you no longer need them)")
 	}
 	res.record(root, writeIf(filepath.Join(stateDir, "policy", "policy.json"), canon))
 

@@ -73,16 +73,6 @@ func (r *Result) writeMCPState(root, stateDir string, cfg *config.Config, uid, g
 		}
 		r.record(root, writeIf(abs, f.Content))
 	}
-	for _, d := range gen.MCPAuditDirs(cfg) {
-		abs := filepath.Join(root, filepath.FromSlash(d))
-		if err := os.MkdirAll(abs, 0o755); err != nil { //nolint:gosec // the container user must write here and the host user read
-			return err
-		}
-		chownIfRoot(abs, uid, gid)
-		if err := grantKennel(cfg, abs); err != nil {
-			return err
-		}
-	}
 
 	// Stale servers: a directory under state/mcp that is neither declared nor the agent's.
 	keep := map[string]bool{}
@@ -114,21 +104,12 @@ func (r *Result) writeMCPState(root, stateDir string, cfg *config.Config, uid, g
 			r.Notes = append(r.Notes, "no MCP servers are declared any more: the agent's MCP client configuration was removed")
 			continue
 		}
-		r.Notes = append(r.Notes, fmt.Sprintf("MCP server %q is no longer declared: its configuration was removed (audit logs are kept under %s/audit)", n, gen.StateDirRel))
+		r.Notes = append(r.Notes, fmt.Sprintf("MCP server %q is no longer declared: its configuration was removed (its audit logs are kept in its Docker volume)", n))
 	}
 	if len(cfg.MCP.Servers) > 0 && cfg.Agent.Preset != "claude" {
 		r.Warnings = append(r.Warnings, fmt.Sprintf("mcp.servers: agent.preset is %q, so kennel does not pass the MCP servers to the agent; point your agent at %s (read-only in the container)", cfg.Agent.Preset, gen.MCPClientFile))
 	}
 	return nil
-}
-
-// grantKennel lets kennel's own containers (uid 65532) write an audit directory, unless they run as
-// you (unsafe.kennel_runs_as_user).
-func grantKennel(cfg *config.Config, dir string) error {
-	if cfg.Unsafe.KennelRunsAsUser {
-		return nil
-	}
-	return grantDir(dir, config.KennelUID)
 }
 
 // checkMCPUIDs refuses an MCP server uid that equals the sandbox user's: the whole point of a

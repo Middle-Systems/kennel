@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"path"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/middle-systems/kennel/internal/config"
@@ -362,7 +361,7 @@ type MCPView struct {
 	// Staged: the server has secrets or a CA file, which mcpsecrets-NAME copies into a volume owned
 	// by StageUID:StageGID (the server for a local server, kennel's proxy for a remote one).
 	Staged             bool
-	StageUID, StageGID string // numbers, or compose expressions for your uid (unsafe.kennel_runs_as_user)
+	StageUID, StageGID int
 }
 
 // SecretsService stages the server's secrets; SecretsVolume holds them.
@@ -389,10 +388,10 @@ func mcpViews(c *config.Config) []MCPView {
 	for _, s := range c.MCP.Servers {
 		v := MCPView{Name: s.Name, Remote: s.IsRemote(), Image: s.Image, Port: s.ProxyPort(), URL: s.URL(), Memory: s.EffectiveMemory(), Pids: s.EffectivePids()}
 		v.Staged = len(s.Secrets) > 0 || s.CAFile != ""
-		v.StageUID, v.StageGID = kennelIDs(c)
+		v.StageUID, v.StageGID = config.KennelUID, config.KennelUID
 		if id, ok := ids[s.Name]; ok {
 			v.UID, v.GID = id[0], id[1]
-			v.StageUID, v.StageGID = strconv.Itoa(id[0]), strconv.Itoa(id[1])
+			v.StageUID, v.StageGID = id[0], id[1]
 		}
 		if !v.Remote {
 			// An arbitrary uid on a read-only root has no writable home; /tmp is a tmpfs.
@@ -429,17 +428,7 @@ func sortedKV(m map[string]string) []KV {
 	return out
 }
 
-// kennelIDs is the uid and gid kennel's own containers run as: 65532, or your ids with
-// unsafe.kennel_runs_as_user (as compose expressions, filled in from compose.env).
-func kennelIDs(c *config.Config) (uid, gid string) {
-	if c.Unsafe.KennelRunsAsUser {
-		return "${KENNEL_UID:-1000}", "${KENNEL_GID:-1000}"
-	}
-	return strconv.Itoa(config.KennelUID), strconv.Itoa(config.KennelUID)
-}
-
 // KennelUser is the compose `user:` of kennel's own containers (gateway, MCP proxies, forwarders).
 func (d *Data) KennelUser() string {
-	uid, gid := kennelIDs(d.Cfg)
-	return uid + ":" + gid
+	return fmt.Sprintf("%d:%d", config.KennelUID, config.KennelUID)
 }

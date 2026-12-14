@@ -193,6 +193,36 @@ func TestMCPTopology(t *testing.T) {
 	if _, ok := doc.Services["mcpproxy-printer-remote"].DependsOn["mcpsecrets-printer-remote"]; !ok {
 		t.Error("the remote proxy must wait for its auth secret to be staged")
 	}
+	// No kennel container writes to a host directory: every audit log is a named volume, so it
+	// works on every host OS whatever the host's file ownership rules (ADR 0012).
+	type volMount struct {
+		Type     string `yaml:"type"`
+		Source   string `yaml:"source"`
+		Target   string `yaml:"target"`
+		ReadOnly bool   `yaml:"read_only"`
+	}
+	var raw struct {
+		Services map[string]struct {
+			Volumes []volMount `yaml:"volumes"`
+		} `yaml:"services"`
+	}
+	if err := yaml.Unmarshal([]byte(contentOf(t, files, ".devcontainer/compose.yaml")), &raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, svc := range []string{"gateway", "mcpproxy-printer", "mcpegress-printer", "mcpproxy-printer-remote"} {
+		var audit *volMount
+		for i, v := range raw.Services[svc].Volumes {
+			if v.Type == "bind" && !v.ReadOnly {
+				t.Errorf("%s has a writable host bind mount %s -> %s", svc, v.Source, v.Target)
+			}
+			if v.Target == "/var/log/kennel" {
+				audit = &raw.Services[svc].Volumes[i]
+			}
+		}
+		if audit == nil || audit.Type != "volume" || audit.Source != "audit"+map[bool]string{true: "", false: "-" + svc}[svc == "gateway"] {
+			t.Errorf("%s: the audit log must be the named volume for that service, got %+v", svc, audit)
+		}
+	}
 	// Hardening on every MCP container.
 	for name, s := range doc.Services {
 		if !strings.HasPrefix(name, "mcp") {
@@ -355,31 +385,4 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
-}
-
-// With unsafe.kennel_runs_as_user, kennel's containers (and the staged secrets a remote proxy
-// reads) use your ids again; the third-party server never does.
-func TestKennelRunsAsUser(t *testing.T) {
-	in, presets := inputsFor(t, "go-http", func(c *config.Config) { withMCP(c); c.Unsafe.KennelRunsAsUser = true })
-	files, err := Committed(in, presets)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var doc composeDoc
-	if err := yaml.Unmarshal([]byte(contentOf(t, files, ".devcontainer/compose.yaml")), &doc); err != nil {
-		t.Fatal(err)
-	}
-	const you = "${KENNEL_UID:-1000}:${KENNEL_GID:-1000}"
-	for _, svc := range []string{"gateway", "mcpproxy-printer", "mcpproxy-printer-remote", "mcpegress-printer"} {
-		if u := doc.Services[svc].User; u != you {
-			t.Errorf("%s: %q", svc, u)
-		}
-	}
-	if u := doc.Services["mcp-printer"].User; u != "61001:61001" {
-		t.Errorf("the server must keep its own uid: %q", u)
-	}
-	compose := contentOf(t, files, ".devcontainer/compose.yaml")
-	if !strings.Contains(compose, `"--uid", "${KENNEL_UID:-1000}"`) {
-		t.Error("the remote proxy's secrets must be staged for the proxy's (your) uid")
-	}
 }

@@ -218,10 +218,6 @@ type Unsafe struct {
 	// AllowOldEngine skips the Docker Engine >= 28 requirement for host-isolated networking
 	// (ADR 0001). The agent may then reach host services bound to 0.0.0.0.
 	AllowOldEngine bool `yaml:"allow_old_engine,omitempty" json:"allow_old_engine"`
-	// KennelRunsAsUser runs kennel's own containers (gateway, MCP proxies and forwarders) as your
-	// uid instead of 65532, for filesystems where `prepare` cannot grant 65532 access to the audit
-	// directories with a POSIX ACL.
-	KennelRunsAsUser bool `yaml:"kennel_runs_as_user,omitempty" json:"kennel_runs_as_user"`
 }
 
 // AutoList is "auto", "none", or an explicit list. The zero value means "auto"-by-default is NOT

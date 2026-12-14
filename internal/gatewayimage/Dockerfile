@@ -7,6 +7,13 @@
 FROM scratch
 ARG BINARY=kennel
 COPY ${BINARY} /kennel
+# The audit directory, owned by kennel's uid. Every kennel container mounts a named volume here, and
+# Docker copies this directory's ownership into a new volume, so the log is writable without touching
+# file permissions on the host (ADR 0012). The README keeps the directory non-empty: copy-up needs
+# something to copy. A heredoc, so no build context has to carry an extra file (BuildKit, Docker 23+).
+COPY --chown=65532:65532 <<"EOF" /var/log/kennel/README
+kennel audit logs (JSON Lines). Read them with `kennel logs` on the host.
+EOF
 # Numeric IDs: scratch has no /etc/passwd.
 USER 65532:65532
 EXPOSE 3128

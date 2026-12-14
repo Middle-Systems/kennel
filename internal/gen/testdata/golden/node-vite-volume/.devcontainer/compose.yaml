@@ -1,4 +1,4 @@
-# kennel:generated sha256=d10ee515270f68f667c0640657555651a7f8f74db120b1aa648b5a3cfcf8b8d8
+# kennel:generated sha256=e8d6ebbaeee9c29a0ff8c14761c8a2ee995e10b6b91f15a1dbfc5b5b95c7a51e
 # Sandbox topology for node-vite (kennel docs: architecture.md).
 #
 #   agent   --sandbox (internal, host-isolated)-->  gateway  --egress-->  internet
@@ -7,7 +7,7 @@
 # that network is the gateway, which enforces the policy and runs in a separate container the agent
 # cannot modify. Edit .kennel/config.yaml and re-run `kennel init` to change this file.
 #
-# The per-session parts (policy, audit log, protected-path mounts, secrets) live in
+# The per-session parts (policy, protected-path mounts, secrets) live in
 # .kennel/state/compose.override.yaml, written by `kennel prepare`. Always pass both files.
 name: kennel-node-vite
 
@@ -22,6 +22,7 @@ networks:
 
 volumes:
   agent-home: {}
+  audit: {}
   workspace: {}
   cache-node_modules: {}
 
@@ -51,7 +52,6 @@ services:
         protocol: tcp
         host_ip: 127.0.0.1
     # kennel's own uid (65532), not yours, so an escape from the gateway does not land as you.
-    # `prepare` grants it the audit directory (unsafe.kennel_runs_as_user reverts this).
     user: "65532:65532"
     read_only: true
     cap_drop: [ALL]
@@ -68,11 +68,12 @@ services:
         read_only: true
         bind:
           create_host_path: false
-      - type: bind
-        source: ${KENNEL_STATE:-../.kennel/state}/audit
+      # The audit log lives in a Docker volume, not on your disk: the image ships /var/log/kennel
+      # owned by 65532 and Docker copies that ownership into the new volume, so it is writable on
+      # every host OS without touching file permissions there. `kennel logs` reads it (ADR 0012).
+      - type: volume
+        source: audit
         target: /var/log/kennel
-        bind:
-          create_host_path: false
 
   agent:
     build:

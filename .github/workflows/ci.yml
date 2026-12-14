@@ -141,6 +141,14 @@ jobs:
           test "$(docker image inspect kennel-gateway:dev --format '{{.Config.User}}')" = "65532:65532"
           # A scratch image has no shell to exec into.
           ! docker run --rm --entrypoint /bin/sh kennel-gateway:dev -c true 2>/dev/null
+      - name: A new audit volume is owned by kennel's uid (ADR 0012)
+        run: |
+          # Docker copies the image's /var/log/kennel ownership into a fresh named volume; kennel relies on
+          # it so the gateway can write its log as 65532 on every host OS.
+          docker volume create kennel-audit-check
+          docker run --rm -v kennel-audit-check:/var/log/kennel --entrypoint /kennel kennel-gateway:dev version
+          test "$(docker run --rm -v kennel-audit-check:/v busybox:1.36 stat -c %u:%g /v)" = "65532:65532"
+          docker volume rm kennel-audit-check
 
   # The release pipeline on every change, minus signing and publishing: catches a broken
   # .goreleaser.yaml or a failing cross-build before a tag does.
