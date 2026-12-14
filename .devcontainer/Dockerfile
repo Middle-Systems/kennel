@@ -1,4 +1,4 @@
-# kennel:generated sha256=e947ee46a0cc0d3749096ae645cb2b49290d4c1d9dfe7f5dd63d179a82dba0a3
+# kennel:generated sha256=9e6d101e8dbf7b24e367285c3478ce703673d51fd908faaeb99f4694d383f11d
 # Agent image for cellwall.
 # Built on the HOST network (not sandboxed). At run time the container is attached only to the
 # internal `sandbox` network, so it reaches the internet only through the gateway.
@@ -39,6 +39,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
       libc6-dev \
       make \
       procps \
+      python3 \
       ripgrep \
       unzip
 
