@@ -3,7 +3,9 @@
 //
 //	probe {addr}  dials addr and reports "connected" or the error
 //	auth          reports whether the Authorization header equals "Bearer $EXPECT_TOKEN"
-//	readable {path}  reports "readable" and the size, or the error (never the content)
+//	readable {file}  reads one of a fixed set of files ("secret", "shadow") and reports "readable"
+//	                 and the size, or the error (never the content). Names, not paths: a request
+//	                 must not choose what the server opens.
 //	gcode         stands in for a dangerous tool a filter should hide and block
 package main
 
@@ -84,7 +86,11 @@ func call(m rpc, r *http.Request) string {
 			return "mismatch"
 		}
 	case "readable":
-		b, err := os.ReadFile(m.Params.Arguments["path"])
+		path, ok := readableFiles[m.Params.Arguments["file"]]
+		if !ok {
+			return "error: unknown file"
+		}
+		b, err := os.ReadFile(path)
 		if err != nil {
 			return "error: " + err.Error()
 		}
@@ -93,4 +99,10 @@ func call(m rpc, r *http.Request) string {
 		return "ran"
 	}
 	return "unknown tool"
+}
+
+// readableFiles are the only files the readable tool opens.
+var readableFiles = map[string]string{
+	"secret": "/run/secrets/moonraker_api_key", // staged for this server: must be readable
+	"shadow": "/etc/shadow",                    // the image's: must not be
 }
