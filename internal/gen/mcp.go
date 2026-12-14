@@ -25,19 +25,6 @@ const MCPStateRel = StateDirRel + "/mcp"
 // MCPClientDirRel is the state directory mounted into the agent at MCPClientDir.
 const MCPClientDirRel = MCPStateRel + "/agent"
 
-// MCPAuditDirs are the audit directories (relative to the project root) the MCP containers
-// write to; `prepare` creates them because the bind mounts never create host paths.
-func MCPAuditDirs(c *config.Config) []string {
-	var out []string
-	for _, m := range mcpViews(c) {
-		out = append(out, StateDirRel+"/audit/"+m.ProxyService())
-		if len(m.Forwards) > 0 {
-			out = append(out, StateDirRel+"/audit/"+m.EgressService())
-		}
-	}
-	return out
-}
-
 // MCPStateFiles renders the per-session MCP files: each server's proxy (and egress) config and the
 // agent's MCP client configuration. None holds a secret value, only in-container paths.
 func MCPStateFiles(c *config.Config) ([]File, error) {

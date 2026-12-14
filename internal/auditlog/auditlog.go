@@ -128,6 +128,17 @@ func scan(r io.Reader, fn func(audit.Record)) (skipped int) {
 // open file cannot be renamed, and the gateway rotates the log by renaming it (through the bind
 // mount), so a reader that kept the handle would make rotation fail.
 func Follow(ctx context.Context, dir string, f Filter, emit func(audit.Record), poll time.Duration) error {
+	return FollowLines(ctx, dir, func(line []byte) {
+		var rec audit.Record
+		if json.Unmarshal(line, &rec) == nil && rec.Event != "" && f.Match(rec) {
+			emit(rec)
+		}
+	}, poll)
+}
+
+// FollowLines is Follow for any JSON Lines log: it hands every complete new line (without its
+// newline) to emit. `kennel audit-follow` runs it inside a container, where the files are local.
+func FollowLines(ctx context.Context, dir string, emit func(line []byte), poll time.Duration) error {
 	if poll <= 0 {
 		poll = 300 * time.Millisecond
 	}
@@ -172,9 +183,8 @@ func Follow(ctx context.Context, dir string, f Filter, emit func(audit.Record), 
 				carry = append([]byte(nil), data...) // a partial line: wait for the rest
 				break
 			}
-			var rec audit.Record
-			if json.Unmarshal(data[:i], &rec) == nil && rec.Event != "" && f.Match(rec) {
-				emit(rec)
+			if i > 0 {
+				emit(data[:i])
 			}
 			data = data[i+1:]
 		}

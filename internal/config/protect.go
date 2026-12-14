@@ -54,9 +54,6 @@ func (c *Config) Relaxations() []string {
 	if c.Unsafe.AllowOldEngine {
 		out = append(out, "unsafe.allow_old_engine: on Docker < 28 the agent can reach host services bound to 0.0.0.0 (ADR 0001)")
 	}
-	if c.Unsafe.KennelRunsAsUser {
-		out = append(out, "unsafe.kennel_runs_as_user: the gateway and MCP proxies run as your uid, so an escape from one of them lands as you")
-	}
 	if c.Agent.Telemetry {
 		out = append(out, "agent.telemetry: the agent's optional telemetry and error reporting are allowed through the gateway")
 	}

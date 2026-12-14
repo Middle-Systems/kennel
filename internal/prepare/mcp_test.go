@@ -66,11 +66,6 @@ func TestPrepareWritesMCPStateAndKeepsSecretsOut(t *testing.T) {
 			t.Errorf("%s not written: %v", rel, err)
 		}
 	}
-	for _, d := range []string{"mcpproxy-printer", "mcpegress-printer", "mcpproxy-printer-remote"} {
-		if fi, err := os.Stat(filepath.Join(root, ".kennel", "state", "audit", d)); err != nil || !fi.IsDir() {
-			t.Errorf("audit dir %s not created: %v", d, err)
-		}
-	}
 	if len(res.MCP) != 2 || res.MCP[0].URL != "http://printer:8080/mcp" || res.MCP[0].Reach[0] != "moonraker:7125 -> 192.168.1.245:7125" {
 		t.Errorf("summary: %+v", res.MCP)
 	}
@@ -124,9 +119,6 @@ func TestPrepareRemovesUndeclaredMCPState(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, ".kennel/state/mcp/printer-remote")); !os.IsNotExist(err) {
 		t.Error("a removed server's configuration must be deleted")
-	}
-	if _, err := os.Stat(filepath.Join(root, ".kennel/state/audit/mcpproxy-printer-remote")); err != nil {
-		t.Error("a removed server's audit log must be kept")
 	}
 	if client := read(t, root, ".kennel/state/mcp/agent/mcp.json"); strings.Contains(client, "printer-remote") {
 		t.Errorf("the client configuration still lists the removed server:\n%s", client)

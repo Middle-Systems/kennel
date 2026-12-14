@@ -53,7 +53,7 @@ var (
 	gitSchema    = &strictyaml.Schema{Keys: map[string]strictyaml.Field{"user_name": {}, "user_email": {}}}
 	unsafeSchema = &strictyaml.Schema{Keys: map[string]strictyaml.Field{
 		"unprotect": {Kind: strictyaml.ScalarList}, "publish_all_interfaces": {}, "cap_add": {Kind: strictyaml.ScalarList},
-		"audit_fail_open": {}, "unpinned_base_image": {}, "allow_old_engine": {}, "kennel_runs_as_user": {},
+		"audit_fail_open": {}, "unpinned_base_image": {}, "allow_old_engine": {},
 	}}
 	mcpServerSchema = &strictyaml.Schema{Keys: map[string]strictyaml.Field{
 		"name": {}, "image": {}, "port": {}, "path": {}, "env": {Kind: strictyaml.ScalarMap},

@@ -125,8 +125,9 @@ func TestPrepareWritesState(t *testing.T) {
 			t.Errorf("override missing %s:\n%s", want, ov)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(root, ".kennel/state/audit")); err != nil {
-		t.Error("audit directory not created")
+	// Audit logs live in Docker volumes (ADR 0012): nothing on the host for a container to write.
+	if _, err := os.Stat(filepath.Join(root, ".kennel/state/audit")); err == nil {
+		t.Error("prepare must not create a host audit directory any more")
 	}
 	var m manifest
 	if err := json.Unmarshal([]byte(read(t, root, ".kennel/state/manifest.json")), &m); err != nil || m.PolicyHash != c.Hash {

@@ -170,16 +170,3 @@ func TestMCPServerIDs(t *testing.T) {
 		t.Errorf("two servers sharing a uid must be refused: %q", got)
 	}
 }
-
-func TestKennelRunsAsUserIsARelaxation(t *testing.T) {
-	c := mustParse(t, "version: 1\nunsafe: {kennel_runs_as_user: true}\n", LayerProject)
-	if err := c.Validate(); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(strings.Join(c.Relaxations(), "\n"), "unsafe.kennel_runs_as_user") {
-		t.Error("kennel_runs_as_user must be listed as a relaxation")
-	}
-	if _, err := Parse("g.yaml", []byte("version: 1\nunsafe: {kennel_runs_as_user: true}\n"), LayerUserGlobal, Default()); err == nil {
-		t.Error("unsafe options must be project-only")
-	}
-}

@@ -15,7 +15,7 @@ design did it so a third-party server could read the user's 0600 secret files.
 | Container | uid | Why it is safe to read what it reads |
 |---|---|---|
 | agent | yours | unchanged: it edits your workspace (bind mode) |
-| gateway, `mcpproxy-*`, `mcpegress-*` | 65532 (kennel's) | `prepare` grants 65532 the audit directories with a POSIX ACL (Linux); config and policy files are 0644 |
+| gateway, `mcpproxy-*`, `mcpegress-*` | 65532 (kennel's) | writes only its audit log, in a Docker volume it owns; reads 0644 config and policy files |
 | `mcp-NAME` (third-party image) | its own: 61001, 61002, ... in name order, or `user:` | reads only `/run/secrets`, a copy staged for its uid |
 | `mcpsecrets-NAME` | root, `CHOWN` + `DAC_READ_SEARCH` only | kennel's binary, no network, read-only root, no-new-privileges |
 
@@ -33,19 +33,34 @@ design did it so a third-party server could read the user's 0600 secret files.
 - **Why the staging step idles** instead of exiting: `docker compose up --wait` and
   `service_healthy` dependencies treat it as an ordinary service on every Compose version. With no
   network and nothing that can reach it, an idle process adds nothing an attacker can use.
-- **The ACL** names exactly uid 65532 with `rwx` on each audit directory (and `rw` on existing logs
-  this user owns); owner, group and other permissions are kept as they were. Off Linux, Docker
-  Desktop's file sharing does not enforce host ownership, so nothing is needed. On a filesystem
-  without ACLs `prepare` stops with an explanation; `unsafe.kennel_runs_as_user` restores the old
-  behaviour for kennel's own containers only, and is listed with the relaxations. It never applies
-  to a third-party MCP server.
+- **Audit logs live in Docker volumes**, one per writer (`audit`, `audit-mcpproxy-NAME`,
+  `audit-mcpegress-NAME`), never in a host directory. The image ships `/var/log/kennel` owned by
+  65532 (a `COPY --chown` heredoc in the scratch image), and Docker copies a mount point's ownership
+  into a fresh named volume, so the directory is writable by kennel's uid on every host OS without
+  `prepare` touching host file permissions. The host reads the logs through the containers:
+  `docker compose cp` for `kennel logs` and `verify` (works while a container is stopped) and
+  `docker compose exec ... kennel audit-follow` for `kennel logs -f`. `kennel down --volumes`
+  deletes them. CI checks that a fresh volume is owned by 65532.
 
 ## Evidence
 
 Unit tests: `TestMCPTopology` (who runs as whom, the staging container's exact capabilities and
-`network_mode: none`), `TestStageSecrets*`, `TestCheckStaged`, `TestGrantDirAddsOnlyKennelsUID`,
+`network_mode: none`), `TestStageSecrets*`, `TestCheckStaged`,
 `TestCheckMCPUIDsRefusesYourUID`, `TestMCPServerIDs`. e2e `TestMCP` stages 0600 files through the
 real container and checks the server reads its 0400 copy as 61001.
 
-Still to run on a live engine: the lifecycle e2e tests with the gateway as 65532 on Linux (ACL
-path), and the staging container on Docker Desktop (spike S11 follow-up).
+CI (`gateway-image` job) checks that a fresh audit volume is owned by 65532. Still to run on a live
+engine: the gateway and MCP proxies writing to their volumes on Docker Desktop (Windows, macOS), and
+the staging container there (spike S11 follow-up).
+
+## Correction (2026-12-14): the first version broke Docker Desktop on Windows
+
+The first version of this ADR kept the audit logs in `.kennel/state/audit` on the host and had
+`prepare` grant uid 65532 a POSIX ACL there on Linux, asserting that "off Linux, Docker Desktop's
+file sharing does not enforce host ownership, so nothing is needed". That was never tested, and it
+was false on the first machine that tried it (Windows, Docker Desktop with the WSL2 backend, project
+on a Windows drive): the existing `audit.jsonl` (uid 1000, 0644) was not writable by 65532, and the
+gateway could not start. Rather than chase each host's ownership rules, the logs moved into Docker
+volumes, which behave the same everywhere; the ACL code and the `unsafe.kennel_runs_as_user`
+fallback it needed were removed. Lesson recorded: a claim about engine behaviour on a platform is a
+spike to run (`spikes/`), not a sentence to write.

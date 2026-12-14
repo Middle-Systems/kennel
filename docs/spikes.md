@@ -149,8 +149,11 @@ Added during M2. Linux/Docker only; Docker Desktop's file sharing may differ (S5
   show no gateway record for its name (it went direct, honouring `NO_PROXY`). Then `kennel verify
   --only mcp-isolation`. Added by ADR 0012, also to run live: `kennel up` with a declared secret on
   Docker Desktop (the `mcpsecrets-NAME` staging container reads a 0600 file and hands the copy to
-  uid 61001), and on Linux the gateway writing its audit log as 65532 through the ACL `prepare`
-  sets (the e2e lifecycle tests cover this in CI).
+  uid 61001). **The first attempt at ADR 0012 broke this machine:** the gateway, now uid
+  65532, could not write the existing host audit log (uid 1000, 0644) because Docker Desktop on
+  Windows did enforce host ownership, contrary to an untested claim in the code. Audit logs moved
+  into Docker volumes (ADR 0012, correction); to run live: `kennel up` on a fresh volume, then
+  `kennel logs` and `kennel logs --mcp stub`.
 
 - **S5 on Windows, second run (Docker Desktop 4.92.0, Engine 29.8.0, Git Bash, after the script
   fixes): DNS no-leak yes, publish via gateway yes, read-only nested mounts yes, host reachability
