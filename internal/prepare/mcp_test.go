@@ -157,3 +157,18 @@ func mcpOnlyConfig(t *testing.T, extra string) *config.Config {
 	}
 	return c
 }
+
+// Restored: this lived in acl_linux_test.go and was lost when that file was deleted (ADR 0012).
+func TestCheckMCPUIDsRefusesYourUID(t *testing.T) {
+	c := mcpOnlyConfig(t, `user: "1000"`)
+	if err := checkMCPUIDs(c, 1000); err == nil {
+		t.Error("a server running as the sandbox user's uid must be refused")
+	}
+	if err := checkMCPUIDs(c, 1001); err != nil {
+		t.Error(err)
+	}
+	// The default uid (61001) must be refused too if it happens to be yours.
+	if err := checkMCPUIDs(mcpOnlyConfig(t, ""), 61001); err == nil {
+		t.Error("a default server uid equal to yours must be refused")
+	}
+}
