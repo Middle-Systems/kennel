@@ -1,4 +1,4 @@
-# kennel:generated sha256=1a4c6ac011f6b311fba6d7d95f51000ef5b513827fa54db68344a33b2708578e
+# kennel:generated sha256=927d219aee023aac762d6d4bb13861787f64ae9ff73aea2fef4119691325c2bf
 # Agent image for dotnet-api.
 # Built on the HOST network (not sandboxed). At run time the container is attached only to the
 # internal `sandbox` network, so it reaches the internet only through the gateway.
@@ -41,6 +41,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
       libstdc++6 \
       make \
       procps \
+      python3 \
       ripgrep \
       unzip \
       zlib1g

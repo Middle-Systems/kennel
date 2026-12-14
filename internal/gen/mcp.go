@@ -16,7 +16,7 @@ const (
 	MCPClientDir = "/etc/kennel/mcp"
 	// MCPClientFile is what `kennel run` passes to Claude Code as --mcp-config.
 	MCPClientFile = MCPClientDir + "/mcp.json"
-	mcpCAPath     = "/run/kennel/ca.pem"
+	mcpCAPath     = "/run/secrets/ca.pem" // staged with the secrets; "." keeps it apart from secret names
 )
 
 // MCPStateRel is the state subdirectory for MCP files, relative to the project root.
@@ -112,29 +112,26 @@ type MCPServiceMounts struct {
 	Mounts  []SecretMount
 }
 
-// mcpMounts maps each server's secrets (and CA file) to the one container that needs them: the
-// server itself for a local server, kennel's proxy for a remote one. sources is keyed
-// "<server>/<secret>" and "<server>/ca_file", with ~ already expanded.
+// mcpMounts maps each server's secrets (and CA file) into its staging container, mcpsecrets-NAME,
+// under /in. Only that container ever mounts your files; it copies them for the reader's uid
+// (ADR 0011). sources is keyed "<server>/<secret>" and "<server>/ca_file", with ~ expanded.
 func mcpMounts(c *config.Config, sources map[string]string) ([]MCPServiceMounts, error) {
 	var out []MCPServiceMounts
 	for _, s := range c.MCP.Servers {
-		m := MCPServiceMounts{Service: "mcp-" + s.Name}
-		if s.IsRemote() {
-			m.Service = "mcpproxy-" + s.Name
-		}
+		m := MCPServiceMounts{Service: "mcpsecrets-" + s.Name}
 		for _, sec := range s.Secrets {
 			src, ok := sources[s.Name+"/"+sec.Name]
 			if !ok {
 				return nil, fmt.Errorf("mcp server %q: secret %q has no resolved source file", s.Name, sec.Name)
 			}
-			m.Mounts = append(m.Mounts, SecretMount{Source: src, Target: "/run/secrets/" + sec.Name})
+			m.Mounts = append(m.Mounts, SecretMount{Source: src, Target: "/in/" + sec.Name})
 		}
 		if s.CAFile != "" {
 			src, ok := sources[s.Name+"/ca_file"]
 			if !ok {
 				return nil, fmt.Errorf("mcp server %q: ca_file has no resolved source", s.Name)
 			}
-			m.Mounts = append(m.Mounts, SecretMount{Source: src, Target: mcpCAPath})
+			m.Mounts = append(m.Mounts, SecretMount{Source: src, Target: "/in/ca.pem"})
 		}
 		if len(m.Mounts) > 0 {
 			sort.Slice(m.Mounts, func(i, j int) bool { return m.Mounts[i].Target < m.Mounts[j].Target })

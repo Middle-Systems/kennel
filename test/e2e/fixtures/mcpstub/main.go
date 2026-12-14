@@ -3,11 +3,13 @@
 //
 //	probe {addr}  dials addr and reports "connected" or the error
 //	auth          reports whether the Authorization header equals "Bearer $EXPECT_TOKEN"
+//	readable {path}  reports "readable" and the size, or the error (never the content)
 //	gcode         stands in for a dangerous tool a filter should hide and block
 package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -81,6 +83,12 @@ func call(m rpc, r *http.Request) string {
 		default:
 			return "mismatch"
 		}
+	case "readable":
+		b, err := os.ReadFile(m.Params.Arguments["path"])
+		if err != nil {
+			return "error: " + err.Error()
+		}
+		return fmt.Sprintf("readable %d bytes", len(b))
 	case "gcode":
 		return "ran"
 	}

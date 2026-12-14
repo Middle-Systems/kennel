@@ -1,4 +1,4 @@
-# kennel:generated sha256=62c22a92eeb36c8e53d82479ce3ba932aaac078293d2200192db2aef26d131a9
+# kennel:generated sha256=bb1ee8ea4a3b3f8e9f8a87ca446e0bceb0c742b3220470f2a945304822f7adb3
 # Sandbox topology for ruby-rails (kennel docs: architecture.md).
 #
 #   agent   --sandbox (internal, host-isolated)-->  gateway  --egress-->  internet
@@ -48,7 +48,9 @@ services:
         published: "3000"
         protocol: tcp
         host_ip: 127.0.0.1
-    user: "${KENNEL_UID:-1000}:${KENNEL_GID:-1000}"
+    # kennel's own uid (65532), not yours, so an escape from the gateway does not land as you.
+    # `prepare` grants it the audit directory (unsafe.kennel_runs_as_user reverts this).
+    user: "65532:65532"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

@@ -1,4 +1,4 @@
-# kennel:generated sha256=935582503e089e432c5accfda0998d94924d7a95a379e68bc158582556d40538
+# kennel:generated sha256=1fc4f06598b1a85793ecb9b754ee687cd0e5f968a7a36b7a4da166d476056422
 # Agent image for ruby-rails.
 # Built on the HOST network (not sandboxed). At run time the container is attached only to the
 # internal `sandbox` network, so it reaches the internet only through the gateway.
@@ -38,6 +38,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
       libyaml-dev \
       make \
       procps \
+      python3 \
       ripgrep \
       ruby-full \
       unzip \

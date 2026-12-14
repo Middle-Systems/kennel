@@ -54,7 +54,7 @@ func NewRootCmd(stdout, stderr io.Writer) *cobra.Command {
 
 	root.AddCommand(newVersionCmd(&g), newDoctorCmd(&g), newInitCmd(&g), newPrepareCmd(&g), newGatewayCmd(&g),
 		newUpCmd(&g), newRunCmd(&g), newShellCmd(&g), newDownCmd(&g), newStatusCmd(&g), newLogsCmd(&g), newAllowCmd(&g), newDenyCmd(&g), newPortsCmd(&g), newPolicyCmd(&g), newVerifyCmd(&g), newFetchCmd(&g),
-		newMCPProxyCmd(&g), newMCPEgressCmd(&g))
+		newMCPProxyCmd(&g), newMCPEgressCmd(&g), newMCPSecretsCmd(&g))
 	return root
 }
 

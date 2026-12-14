@@ -1,4 +1,4 @@
-# kennel:generated sha256=1cc121f9e494b5daa65b376e279c745e44c480a367ad2514ace0935f04f74ca1
+# kennel:generated sha256=00244bbaed1773aea63390b968372895cd8cb234ce48339a7779dcdf41189630
 # Agent image for rust-axum.
 # Built on the HOST network (not sandboxed). At run time the container is attached only to the
 # internal `sandbox` network, so it reaches the internet only through the gateway.
@@ -40,6 +40,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
       make \
       pkg-config \
       procps \
+      python3 \
       ripgrep \
       unzip
 

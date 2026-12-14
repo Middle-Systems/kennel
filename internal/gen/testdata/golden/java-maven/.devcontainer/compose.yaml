@@ -1,4 +1,4 @@
-# kennel:generated sha256=c15339418157af5806cd4ff82825c2069a48ea3daf63cf8ab1c18c0ce8996695
+# kennel:generated sha256=4d82bb01f243a4ff64028b85259204847bb98233cbab203301659e8041dee04c
 # Sandbox topology for java-maven (kennel docs: architecture.md).
 #
 #   agent   --sandbox (internal, host-isolated)-->  gateway  --egress-->  internet
@@ -49,7 +49,9 @@ services:
         published: "8080"
         protocol: tcp
         host_ip: 127.0.0.1
-    user: "${KENNEL_UID:-1000}:${KENNEL_GID:-1000}"
+    # kennel's own uid (65532), not yours, so an escape from the gateway does not land as you.
+    # `prepare` grants it the audit directory (unsafe.kennel_runs_as_user reverts this).
+    user: "65532:65532"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

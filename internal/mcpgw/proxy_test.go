@@ -440,6 +440,16 @@ func TestProxyRefusesAmbiguousMessages(t *testing.T) {
 	if h.hits.Load() != 0 {
 		t.Fatalf("%d ambiguous messages reached the upstream", h.hits.Load())
 	}
+	// In the audit log, a bypass attempt must stand out from a merely malformed message.
+	var ambiguous int
+	for _, r := range h.sink.all() {
+		if r.Reason == "ambiguous-json-rpc" {
+			ambiguous++
+		}
+	}
+	if ambiguous != 7 {
+		t.Errorf("want 7 records with reason ambiguous-json-rpc, got %d:\n%s", ambiguous, h.sink.text())
+	}
 	// Exact keys still work, including a differently-cased key that is not a duplicate.
 	resp := h.post(t, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status","arguments":{"Name":"x"}}}`, nil)
 	_ = readAll(t, resp.Body)

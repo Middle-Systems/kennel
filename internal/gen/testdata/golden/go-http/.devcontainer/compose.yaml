@@ -1,4 +1,4 @@
-# kennel:generated sha256=a59232784caedbb4eaad67ab72e6337b21677eef1638a016dd6d1f95dfd6461d
+# kennel:generated sha256=d335eb69c941da901433abc962920958203fc0d99090637e838ad29bd0f3beeb
 # Sandbox topology for go-http (kennel docs: architecture.md).
 #
 #   agent   --sandbox (internal, host-isolated)-->  gateway  --egress-->  internet
@@ -36,7 +36,9 @@ services:
       - "--audit-max-files"
       - "5"
     networks: [sandbox, egress]
-    user: "${KENNEL_UID:-1000}:${KENNEL_GID:-1000}"
+    # kennel's own uid (65532), not yours, so an escape from the gateway does not land as you.
+    # `prepare` grants it the audit directory (unsafe.kennel_runs_as_user reverts this).
+    user: "65532:65532"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

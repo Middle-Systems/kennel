@@ -1,4 +1,4 @@
-# kennel:generated sha256=697784973f3ae984333c7dfdcdab631d0d4801ef5d12c86dc7d5b952ef0a2729
+# kennel:generated sha256=1d5e7954abeb9e6ac23dabe8bcd94c8e15b5f4a10537b00583d8baee66210d72
 # Agent image for empty.
 # Built on the HOST network (not sandboxed). At run time the container is attached only to the
 # internal `sandbox` network, so it reaches the internet only through the gateway.
@@ -35,6 +35,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
       less \
       make \
       procps \
+      python3 \
       ripgrep \
       unzip
 

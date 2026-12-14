@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/middle-systems/kennel/internal/config"
 )
 
 const testDigest = "@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -92,10 +94,11 @@ func TestPrepareWritesMCPStateAndKeepsSecretsOut(t *testing.T) {
 	}
 
 	override := read(t, root, ".kennel/state/compose.override.yaml")
-	agentPart := override
-	if i := strings.Index(override, "\n  mcp-printer:"); i >= 0 {
-		agentPart = override[:i]
+	i := strings.Index(override, "\n  # Your MCP secret files")
+	if i < 0 {
+		t.Fatal("no staging section in the override, so the agent section cannot be isolated")
 	}
+	agentPart := override[:i]
 	if strings.Contains(agentPart, "moonraker_api_key") || strings.Contains(agentPart, "bridge_token") {
 		t.Errorf("an MCP secret is mounted into the agent:\n%s", agentPart)
 	}
@@ -147,4 +150,18 @@ func TestPrepareRefusesMissingMCPSecret(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), `mcp server "printer": secret "moonraker_api_key"`) {
 		t.Fatalf("want a clear missing-secret error, got %v", err)
 	}
+}
+
+// mcpOnlyConfig is a validated default config with one local server; extra is added to it.
+func mcpOnlyConfig(t *testing.T, extra string) *config.Config {
+	t.Helper()
+	src := "version: 1\nproject: demo\nmcp:\n  servers:\n    - name: p\n      image: \"x/y:1" + testDigest + "\"\n      port: 8080\n      " + extra + "\n"
+	c, err := config.Parse("c.yaml", []byte(src), config.LayerProject, config.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	return c
 }

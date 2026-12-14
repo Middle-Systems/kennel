@@ -64,6 +64,9 @@ type composeDoc struct {
 	} `yaml:"networks"`
 	Services map[string]struct {
 		Image       string         `yaml:"image"`
+		User        string         `yaml:"user"`
+		NetworkMode string         `yaml:"network_mode"`
+		CapAdd      []string       `yaml:"cap_add"`
 		Networks    yaml.Node      `yaml:"networks"`
 		CapDrop     []string       `yaml:"cap_drop"`
 		ReadOnly    bool           `yaml:"read_only"`
@@ -155,6 +158,40 @@ func TestMCPTopology(t *testing.T) {
 	rn := nets("mcpproxy-printer-remote")
 	if _, ok := rn["egress"]; !ok || !contains(rn["sandbox"], "printer-remote") || len(rn) != 2 {
 		t.Errorf("mcpproxy-printer-remote: want sandbox (alias) + egress, got %v", rn)
+	}
+	// Who runs as whom (ADR 0011): the server as its own reserved uid, kennel's containers as
+	// 65532, nothing as the user's uid except the agent, and root only in the staging container,
+	// with no network and exactly the two capabilities it needs.
+	if u := doc.Services["mcp-printer"].User; u != "61001:61001" {
+		t.Errorf("the server must run as its reserved uid, got %q", u)
+	}
+	for _, svc := range []string{"gateway", "mcpproxy-printer", "mcpegress-printer", "mcpproxy-printer-remote"} {
+		if u := doc.Services[svc].User; u != "65532:65532" {
+			t.Errorf("%s must run as kennel's uid 65532, got %q", svc, u)
+		}
+	}
+	for name, s := range doc.Services {
+		if name != "agent" && strings.Contains(s.User, "KENNEL_UID") {
+			t.Errorf("%s runs as your uid (%q)", name, s.User)
+		}
+		if strings.HasPrefix(s.User, "0") && !strings.HasPrefix(name, "mcpsecrets-") {
+			t.Errorf("%s runs as root", name)
+		}
+	}
+	for _, svc := range []string{"mcpsecrets-printer", "mcpsecrets-printer-remote"} {
+		s, ok := doc.Services[svc]
+		if !ok {
+			t.Fatalf("no %s", svc)
+		}
+		if s.NetworkMode != "none" || len(s.CapAdd) != 2 || !contains(s.CapAdd, "CHOWN") || !contains(s.CapAdd, "DAC_READ_SEARCH") {
+			t.Errorf("%s: network_mode=%q cap_add=%v", svc, s.NetworkMode, s.CapAdd)
+		}
+	}
+	if _, ok := doc.Services["mcp-printer"].DependsOn["mcpsecrets-printer"]; !ok {
+		t.Error("the server must wait for its secrets to be staged")
+	}
+	if _, ok := doc.Services["mcpproxy-printer-remote"].DependsOn["mcpsecrets-printer-remote"]; !ok {
+		t.Error("the remote proxy must wait for its auth secret to be staged")
 	}
 	// Hardening on every MCP container.
 	for name, s := range doc.Services {
@@ -277,11 +314,17 @@ func TestMCPOverrideMountsSecretsIntoOneContainerOnly(t *testing.T) {
 		}
 		return out
 	}
-	if got := mounts("mcp-printer")["/run/secrets/moonraker_api_key"]; got != "/home/u/.config/kennel/moonraker_api_key" {
-		t.Errorf("local server secret mount: %q", got)
+	// Your files are mounted only into the staging containers, never into the server or proxy.
+	if got := mounts("mcpsecrets-printer")["/in/moonraker_api_key"]; got != "/home/u/.config/kennel/moonraker_api_key" {
+		t.Errorf("local server's staging mount: %q", got)
 	}
-	if got := mounts("mcpproxy-printer-remote")["/run/secrets/bridge_token"]; got == "" {
-		t.Error("the remote proxy must get the auth secret")
+	if got := mounts("mcpsecrets-printer-remote")["/in/bridge_token"]; got == "" {
+		t.Error("the remote server's staging container must get the auth secret")
+	}
+	for _, svc := range []string{"mcp-printer", "mcpproxy-printer", "mcpproxy-printer-remote", "mcpegress-printer"} {
+		if _, ok := doc.Services[svc]; ok {
+			t.Errorf("%s must not bind-mount any host secret file", svc)
+		}
 	}
 	for target, src := range mounts("agent") {
 		if strings.Contains(src, "moonraker") || strings.Contains(src, "bridge_token") {
@@ -290,9 +333,6 @@ func TestMCPOverrideMountsSecretsIntoOneContainerOnly(t *testing.T) {
 	}
 	if mounts("agent")[MCPClientDir] == "" {
 		t.Error("the agent must get the MCP client configuration")
-	}
-	if _, ok := doc.Services["mcpproxy-printer"]; ok {
-		t.Error("a local server's proxy needs no secrets")
 	}
 	if _, err := Override(OverrideInputs{Config: c}); err == nil {
 		t.Error("a declared MCP secret without a resolved source must be an error")
@@ -315,4 +355,31 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// With unsafe.kennel_runs_as_user, kennel's containers (and the staged secrets a remote proxy
+// reads) use your ids again; the third-party server never does.
+func TestKennelRunsAsUser(t *testing.T) {
+	in, presets := inputsFor(t, "go-http", func(c *config.Config) { withMCP(c); c.Unsafe.KennelRunsAsUser = true })
+	files, err := Committed(in, presets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc composeDoc
+	if err := yaml.Unmarshal([]byte(contentOf(t, files, ".devcontainer/compose.yaml")), &doc); err != nil {
+		t.Fatal(err)
+	}
+	const you = "${KENNEL_UID:-1000}:${KENNEL_GID:-1000}"
+	for _, svc := range []string{"gateway", "mcpproxy-printer", "mcpproxy-printer-remote", "mcpegress-printer"} {
+		if u := doc.Services[svc].User; u != you {
+			t.Errorf("%s: %q", svc, u)
+		}
+	}
+	if u := doc.Services["mcp-printer"].User; u != "61001:61001" {
+		t.Errorf("the server must keep its own uid: %q", u)
+	}
+	compose := contentOf(t, files, ".devcontainer/compose.yaml")
+	if !strings.Contains(compose, `"--uid", "${KENNEL_UID:-1000}"`) {
+		t.Error("the remote proxy's secrets must be staged for the proxy's (your) uid")
+	}
 }

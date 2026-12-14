@@ -58,6 +58,9 @@ func MCPSummary(c *config.Config) []MCPServer {
 // creates the audit directories the MCP containers write to, and removes the configuration of
 // servers that are no longer declared (their audit logs are kept).
 func (r *Result) writeMCPState(root, stateDir string, cfg *config.Config, uid, gid int) error {
+	if err := checkMCPUIDs(cfg, uid); err != nil {
+		return err
+	}
 	r.MCP = MCPSummary(cfg)
 	files, err := gen.MCPStateFiles(cfg)
 	if err != nil {
@@ -76,6 +79,9 @@ func (r *Result) writeMCPState(root, stateDir string, cfg *config.Config, uid, g
 			return err
 		}
 		chownIfRoot(abs, uid, gid)
+		if err := grantKennel(cfg, abs); err != nil {
+			return err
+		}
 	}
 
 	// Stale servers: a directory under state/mcp that is neither declared nor the agent's.
@@ -112,6 +118,26 @@ func (r *Result) writeMCPState(root, stateDir string, cfg *config.Config, uid, g
 	}
 	if len(cfg.MCP.Servers) > 0 && cfg.Agent.Preset != "claude" {
 		r.Warnings = append(r.Warnings, fmt.Sprintf("mcp.servers: agent.preset is %q, so kennel does not pass the MCP servers to the agent; point your agent at %s (read-only in the container)", cfg.Agent.Preset, gen.MCPClientFile))
+	}
+	return nil
+}
+
+// grantKennel lets kennel's own containers (uid 65532) write an audit directory, unless they run as
+// you (unsafe.kennel_runs_as_user).
+func grantKennel(cfg *config.Config, dir string) error {
+	if cfg.Unsafe.KennelRunsAsUser {
+		return nil
+	}
+	return grantDir(dir, config.KennelUID)
+}
+
+// checkMCPUIDs refuses an MCP server uid that equals the sandbox user's: the whole point of a
+// server uid is that an escape does not land as you.
+func checkMCPUIDs(cfg *config.Config, uid int) error {
+	for name, id := range cfg.MCPServerIDs() {
+		if id[0] == uid {
+			return fmt.Errorf("mcp server %q would run as uid %d, which is yours: set a different `user` for it in .kennel/config.yaml", name, uid)
+		}
 	}
 	return nil
 }

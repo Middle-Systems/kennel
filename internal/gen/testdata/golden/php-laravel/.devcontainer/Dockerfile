@@ -1,4 +1,4 @@
-# kennel:generated sha256=7ccc47c97fb53dd1bc9f575c1d08e23aff11cf43ef317c7692542e92cad72e2a
+# kennel:generated sha256=8697fc7b0bdbaf0b8915d0f1bd4640b51396474504a28f5237598d7fbb12791a
 # Agent image for php-laravel.
 # Built on the HOST network (not sandboxed). At run time the container is attached only to the
 # internal `sandbox` network, so it reaches the internet only through the gateway.
@@ -41,6 +41,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
       php-xml \
       php-zip \
       procps \
+      python3 \
       ripgrep \
       unzip
 

@@ -31,7 +31,11 @@ See `threat-model.md` for what this does and does not protect, and `spikes.md` f
 
 - **mcpproxy-NAME** (`kennel mcp-proxy`): the only way in. Aliased to `NAME` on `sandbox`; one path,
   one fixed upstream, an audit record per JSON-RPC message, the tool filter, the remote auth header.
-- **mcp-NAME**: your digest-pinned image, on its own internal network only, as the sandbox uid.
+- **mcp-NAME**: your digest-pinned image, on its own internal network only, as its own uid (61001,
+  ...; ADR 0012), reading secrets staged for that uid by **mcpsecrets-NAME** (root with CHOWN and
+  DAC_READ_SEARCH only, no network). Your secret files are never mounted into it.
+- kennel's own containers (gateway, mcpproxy, mcpegress) run as 65532; `prepare` grants it the audit
+  directories with a POSIX ACL on Linux.
 - **mcpegress-NAME** (`kennel mcp-egress`): fixed `name:port -> host:port` relays, the server's only
   way out.
 - State: `.kennel/state/mcp/NAME/{proxy,egress}.json` (no secret values), the agent's client

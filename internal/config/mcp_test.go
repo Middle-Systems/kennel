@@ -114,6 +114,11 @@ func TestMCPRejects(t *testing.T) {
 		{"remote egress", remote("http://10.0.0.1/", "      egress: [{name: a, target: 10.0.0.2:1}]\n"), "local servers only"},
 		{"bad header", remote("http://10.0.0.1/", "      auth: {header: \"X Y\", secret: k}\n      secrets: [{name: k, source_file: ~/k}]\n"), "valid header"},
 		{"bad tool", local("      tools: {allow: [\"rm -rf\"]}\n"), "valid tool name"},
+		{"root user", local("      user: \"0\"\n"), "never root"},
+		{"root gid", local("      user: \"1000:0\"\n"), "never root"},
+		{"named user", local("      user: node\n"), "must be a number"},
+		{"kennel uid", local("      user: \"65532\"\n"), "reserved for kennel"},
+		{"user on remote", remote("http://10.0.0.1/", "      user: \"1000\"\n"), "local servers only"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -136,5 +141,45 @@ func TestMCPCloneDoesNotAlias(t *testing.T) {
 	cp.MCP.Servers[1].Auth.Header = "X"
 	if base.MCP.Servers[0].Egress[0].Target == "changed" || base.MCP.Servers[0].Env["LOG_LEVEL"] != "info" || base.MCP.Servers[1].Auth.Header != "Authorization" {
 		t.Error("clone must deep-copy mcp servers")
+	}
+}
+
+func TestMCPServerIDs(t *testing.T) {
+	src := "version: 1\nmcp:\n  servers:\n" +
+		"    - {name: zeta, image: \"x/y:1" + mcpDigest + "\", port: 1}\n" +
+		"    - {name: alpha, image: \"x/y:1" + mcpDigest + "\", port: 1}\n" +
+		"    - {name: custom, image: \"x/y:1" + mcpDigest + "\", port: 1, user: \"5000:6000\"}\n" +
+		"    - {name: rem, remote: \"http://10.0.0.1/\"}\n"
+	c := mustParse(t, src, LayerProject)
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	ids := c.MCPServerIDs()
+	// Name order: alpha, custom, zeta. custom keeps its own ids; the others take 61001 and 61003.
+	if ids["alpha"] != [2]int{61001, 61001} || ids["zeta"] != [2]int{61003, 61003} || ids["custom"] != [2]int{5000, 6000} {
+		t.Errorf("ids: %v", ids)
+	}
+	if _, ok := ids["rem"]; ok {
+		t.Error("a remote server has no container of its own, so no uid")
+	}
+
+	dup := "version: 1\nmcp:\n  servers:\n" +
+		"    - {name: alpha, image: \"x/y:1" + mcpDigest + "\", port: 1}\n" +
+		"    - {name: beta, image: \"x/y:1" + mcpDigest + "\", port: 1, user: \"61001\"}\n"
+	if got := problems(t, dup); !strings.Contains(got, "same uid 61001") {
+		t.Errorf("two servers sharing a uid must be refused: %q", got)
+	}
+}
+
+func TestKennelRunsAsUserIsARelaxation(t *testing.T) {
+	c := mustParse(t, "version: 1\nunsafe: {kennel_runs_as_user: true}\n", LayerProject)
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(c.Relaxations(), "\n"), "unsafe.kennel_runs_as_user") {
+		t.Error("kennel_runs_as_user must be listed as a relaxation")
+	}
+	if _, err := Parse("g.yaml", []byte("version: 1\nunsafe: {kennel_runs_as_user: true}\n"), LayerUserGlobal, Default()); err == nil {
+		t.Error("unsafe options must be project-only")
 	}
 }
