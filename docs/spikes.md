@@ -135,7 +135,7 @@ Added during M2. Linux/Docker only; Docker Desktop's file sharing may differ (S5
   call, each denial and both bypass attempts. Found on
   the way: a source-built kennel on Windows reused an older `kennel-gateway:local` that lacked
   `mcp-proxy`; `kennel up` now warns, and docs/troubleshooting.md has the rebuild. Not yet checked
-  live: `kennel verify --only mcp-isolation`, and ADR 0012 (uids,
+  live: ADR 0012 (uids,
   staging), which is newer than that commit. `verify` failed with "python3 is not installed" on this
   Go-only project: the probes assumed every image has python3, but only some stacks installed it.
   Fixed: python3 is now a base package of every agent image.
@@ -152,8 +152,9 @@ Added during M2. Linux/Docker only; Docker Desktop's file sharing may differ (S5
   uid 61001). **The first attempt at ADR 0012 broke this machine:** the gateway, now uid
   65532, could not write the existing host audit log (uid 1000, 0644) because Docker Desktop on
   Windows did enforce host ownership, contrary to an untested claim in the code. Audit logs moved
-  into Docker volumes (ADR 0012, correction); to run live: `kennel up` on a fresh volume, then
-  `kennel logs` and `kennel logs --mcp stub`.
+  into Docker volumes (ADR 0012, correction); confirmed on this machine: a fresh volume from
+  the new image is `65532:65532` (from the old image: `0:0`), and the upgraded sandbox runs; the
+  full `kennel verify` (13 checks, python3 now in the image) passes.
 
 - **S5 on Windows, second run (Docker Desktop 4.92.0, Engine 29.8.0, Git Bash, after the script
   fixes): DNS no-leak yes, publish via gateway yes, read-only nested mounts yes, host reachability

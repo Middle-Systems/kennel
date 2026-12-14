@@ -49,9 +49,11 @@ Unit tests: `TestMCPTopology` (who runs as whom, the staging container's exact c
 `TestCheckMCPUIDsRefusesYourUID`, `TestMCPServerIDs`. e2e `TestMCP` stages 0600 files through the
 real container and checks the server reads its 0400 copy as 61001.
 
-CI (`gateway-image` job) checks that a fresh audit volume is owned by 65532. Still to run on a live
-engine: the gateway and MCP proxies writing to their volumes on Docker Desktop (Windows, macOS), and
-the staging container there (spike S11 follow-up).
+CI (`gateway-image` job) checks that a fresh audit volume is owned by 65532. Confirmed live on
+Windows / Docker Desktop (WSL2), 2026-12-14: a fresh volume from the new image is `65532:65532`, and
+the upgraded sandbox runs with its logs in volumes. The same check against the *old* image gave
+`0:0`, which is the failure the image's owned `/var/log/kennel` exists to prevent. Still to run:
+macOS, and the secret-staging container on a live engine (spike S11 follow-up).
 
 ## Correction (2026-12-14): the first version broke Docker Desktop on Windows
 
