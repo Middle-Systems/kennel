@@ -11,15 +11,18 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/middle-systems/kennel/internal/audit"
 	"github.com/middle-systems/kennel/internal/auditlog"
 	"github.com/middle-systems/kennel/internal/compose"
+	"github.com/middle-systems/kennel/internal/config"
 	"github.com/middle-systems/kennel/internal/gen"
 	"github.com/middle-systems/kennel/internal/policy"
 	"github.com/middle-systems/kennel/internal/policyedit"
@@ -97,6 +100,7 @@ func VerifyEnv(ctx context.Context, e Env, root string, mutate bool) (*verify.En
 		}
 		return ClassifyListeners(string(out)), nil
 	}
+	ve.MCP, ve.MCPSecrets = mcpVerify(p.Cfg)
 	ve.HostGet = hostGet
 	ve.AllowTemp = func(ctx context.Context, hosts []string) (func(), time.Duration, error) {
 		return allowTemp(ctx, e, root, auditDir, hosts)
@@ -237,4 +241,53 @@ func (h *heldProc) Close() error {
 		}
 	})
 	return nil
+}
+
+// mcpVerify describes the declared MCP servers for the MCP check, and returns a function that reads
+// their secret values on the host (to search for them in what the agent sees; never sent to it).
+func mcpVerify(c *config.Config) ([]verify.MCPServer, func() ([][]byte, error)) {
+	var servers []verify.MCPServer
+	var files []string
+	for _, s := range c.MCP.Servers {
+		v := verify.MCPServer{Name: s.Name, Port: s.ProxyPort(), Path: s.EndpointPath()}
+		if s.IsRemote() {
+			if u, err := url.Parse(s.Remote); err == nil {
+				port := u.Port()
+				if port == "" {
+					port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
+				}
+				v.Direct = append(v.Direct, net.JoinHostPort(u.Hostname(), port))
+			}
+		} else {
+			v.Hidden = append(v.Hidden, "mcp-"+s.Name, "mcpegress-"+s.Name)
+			for _, e := range s.Egress {
+				v.Hidden = append(v.Hidden, e.Name)
+				v.Direct = append(v.Direct, e.Target)
+			}
+		}
+		for _, sec := range s.Secrets {
+			files = append(files, sec.SourceFile)
+		}
+		servers = append(servers, v)
+	}
+	read := func() ([][]byte, error) {
+		var out [][]byte
+		for _, f := range files {
+			if strings.HasPrefix(f, "~/") {
+				home, err := os.UserHomeDir()
+				if err != nil {
+					return nil, err
+				}
+				f = filepath.Join(home, filepath.FromSlash(f[2:]))
+			}
+			b, err := os.ReadFile(f) //nolint:gosec // a secret file declared in the project config
+			if err != nil {
+				return nil, err
+			}
+			// Searched as the proxy and most servers use it: without the trailing newline.
+			out = append(out, bytes.TrimRight(b, "\r\n"))
+		}
+		return out, nil
+	}
+	return servers, read
 }

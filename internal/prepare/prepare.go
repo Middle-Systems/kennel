@@ -56,6 +56,10 @@ type Result struct {
 	CachesMade []string
 	// GatewayImage is the image reference written to compose.env.
 	GatewayImage string
+	// MCP lists the declared MCP servers and what each can reach (ADR 0011).
+	MCP []MCPServer
+	// Notes are informational (e.g. an MCP server that was removed).
+	Notes []string
 	// Relaxations and Warnings are always shown to the user (ADR 0003).
 	Relaxations []string
 	Warnings    []string
@@ -165,7 +169,19 @@ func Run(opts Options) (*Result, error) {
 	}
 	res.Warnings = append(res.Warnings, warns...)
 
-	override, err := gen.Override(gen.OverrideInputs{Config: cfg, Mounts: res.Protected.Mounts, SecretSources: secretSources})
+	mcpSources, warns, err := resolveMCPSources(cfg)
+	if err != nil {
+		return nil, err
+	}
+	res.Warnings = append(res.Warnings, warns...)
+	if err := res.writeMCPState(root, stateDir, cfg, uid, gid); err != nil {
+		return nil, err
+	}
+	oi := gen.OverrideInputs{Config: cfg, Mounts: res.Protected.Mounts, SecretSources: secretSources, MCPSources: mcpSources}
+	if len(cfg.MCP.Servers) > 0 {
+		oi.MCPClientDir = data.StateEnv() + "/mcp/agent"
+	}
+	override, err := gen.Override(oi)
 	if err != nil {
 		return nil, err
 	}
@@ -484,27 +500,67 @@ func resolveSecrets(cfg *config.Config) (map[string]string, []string, error) {
 	out := map[string]string{}
 	var warns []string
 	for _, s := range cfg.Secrets {
-		p := s.SourceFile
-		if strings.HasPrefix(p, "~/") {
-			home, err := os.UserHomeDir()
-			if err != nil {
-				return nil, nil, fmt.Errorf("secret %q: cannot expand ~: %w", s.Name, err)
-			}
-			p = filepath.Join(home, filepath.FromSlash(p[2:]))
-		}
-		fi, err := os.Stat(p)
+		p, warn, err := resolveFile(fmt.Sprintf("secret %q", s.Name), s.SourceFile, true)
 		if err != nil {
-			return nil, nil, fmt.Errorf("secret %q: %s is not readable (%w). Create it, or remove the secret from .kennel/config.yaml", s.Name, p, err)
+			return nil, nil, err
 		}
-		if !fi.Mode().IsRegular() {
-			return nil, nil, fmt.Errorf("secret %q: %s is not a regular file", s.Name, p)
+		if warn != "" {
+			warns = append(warns, warn)
 		}
-		if runtime.GOOS != "windows" && fi.Mode().Perm()&0o077 != 0 {
-			warns = append(warns, fmt.Sprintf("secret %q: %s is readable by other users (mode %04o); consider chmod 600", s.Name, p, fi.Mode().Perm()))
-		}
-		out[s.Name] = filepath.ToSlash(p)
+		out[s.Name] = p
 	}
 	return out, warns, nil
+}
+
+// resolveMCPSources does the same for the MCP servers' secrets and CA files, keyed the way
+// gen.OverrideInputs.MCPSources expects. It never reads a secret either.
+func resolveMCPSources(cfg *config.Config) (map[string]string, []string, error) {
+	out := map[string]string{}
+	var warns []string
+	for _, s := range cfg.MCP.Servers {
+		for _, sec := range s.Secrets {
+			p, warn, err := resolveFile(fmt.Sprintf("mcp server %q: secret %q", s.Name, sec.Name), sec.SourceFile, true)
+			if err != nil {
+				return nil, nil, err
+			}
+			if warn != "" {
+				warns = append(warns, warn)
+			}
+			out[s.Name+"/"+sec.Name] = p
+		}
+		if s.CAFile != "" {
+			p, _, err := resolveFile(fmt.Sprintf("mcp server %q: ca_file", s.Name), s.CAFile, false)
+			if err != nil {
+				return nil, nil, err
+			}
+			out[s.Name+"/ca_file"] = p
+		}
+	}
+	return out, warns, nil
+}
+
+// resolveFile expands ~ and checks the file exists and is regular. For a secret it also warns when
+// the file is readable by other users.
+func resolveFile(label, p string, secret bool) (string, string, error) {
+	if strings.HasPrefix(p, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", "", fmt.Errorf("%s: cannot expand ~: %w", label, err)
+		}
+		p = filepath.Join(home, filepath.FromSlash(p[2:]))
+	}
+	fi, err := os.Stat(p)
+	if err != nil {
+		return "", "", fmt.Errorf("%s: %s is not readable (%w). Create it, or remove it from .kennel/config.yaml", label, p, err)
+	}
+	if !fi.Mode().IsRegular() {
+		return "", "", fmt.Errorf("%s: %s is not a regular file", label, p)
+	}
+	var warn string
+	if secret && runtime.GOOS != "windows" && fi.Mode().Perm()&0o077 != 0 {
+		warn = fmt.Sprintf("%s: %s is readable by other users (mode %04o); consider chmod 600", label, p, fi.Mode().Perm())
+	}
+	return filepath.ToSlash(p), warn, nil
 }
 
 func sandboxIDs(opts Options) (uid, gid int, warns []string) {

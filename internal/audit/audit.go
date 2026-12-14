@@ -144,10 +144,17 @@ func (l *Logger) Log(r Record) error {
 		r.TS = l.opts.Now()
 	}
 	r.TS = r.TS.UTC()
+	return l.LogJSON(&r)
+}
+
+// LogJSON writes any JSON-encodable value as one line, with the same rotation, durability and
+// self-healing as Log. Other kennel components (the MCP proxy) use it for their own record
+// shapes; the caller sets the timestamp (see Now).
+func (l *Logger) LogJSON(v any) error {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(&r); err != nil { // Encode appends the newline
+	if err := enc.Encode(v); err != nil { // Encode appends the newline
 		return fmt.Errorf("audit: encode: %w", err)
 	}
 	line := buf.Bytes()
@@ -177,6 +184,9 @@ func (l *Logger) Log(r Record) error {
 	}
 	return nil
 }
+
+// Now returns the logger's clock, so records written with LogJSON share it with Log.
+func (l *Logger) Now() time.Time { return l.opts.Now() }
 
 func (l *Logger) rotateLocked() error {
 	if err := l.f.Sync(); err != nil {

@@ -19,6 +19,7 @@ Rancher Desktop** — those columns are explicitly *pending*.
 | S8 | **partial** | Linux, Windows | Windows (Docker Desktop, bind from the Windows filesystem) is 65-300x slower than a volume; Linux shows no consistent difference. macOS and bind-from-WSL-filesystem pending. |
 | S9 | done (Linux/Docker) | **GO, design change** | Single-file bind mounts go stale on atomic replace; mount the policy *directory*. |
 | S10 | done (Linux/Docker) | **GO, with requirements** | Cache volumes need the image to pre-create+chown the dir; Docker leaves root-owned placeholders in the repo unless `prepare` pre-creates them; a tmpfs cleanly hides the gateway state. |
+| S11 | **pending** | **needed for ADR 0011** | MCP servers: LAN reach from a bridge (not from an internal network), unprivileged binds below 1024, and Claude Code honouring NO_PROXY and `--mcp-config` for HTTP MCP servers. Run `S11_LAN_TARGET=host:port spikes/s11_mcp_lan.sh`. |
 
 ## S1 — internal network isolation (`spikes/s1_internal_network.sh`, `s1b_host_reachability.sh`)
 
@@ -121,6 +122,14 @@ Added during M2. Linux/Docker only; Docker Desktop's file sharing may differ (S5
   the agent cannot write into it either (the tmpfs is root-owned `0755`). Nothing reaches the host.
 
 ## Pending spikes
+
+- **S11 (MCP servers, ADR 0011): not run yet.** `S11_LAN_TARGET=<lan-host>:<port>
+  spikes/s11_mcp_lan.sh` checks that a container on a normal bridge reaches a LAN host while one on
+  an internal network does not, and that uid 65532 with no capabilities can listen on port 80. By
+  hand, with an MCP server declared: `kennel run`, then `/mcp` in Claude Code must list the server
+  as connected with no approval prompt, and `kennel logs` must show no gateway record for its name
+  (it went direct, honouring `NO_PROXY`, not through the proxy). Then `kennel verify --only
+  mcp-isolation`.
 
 - **S5 on Windows, second run (Docker Desktop 4.92.0, Engine 29.8.0, Git Bash, after the script
   fixes): DNS no-leak yes, publish via gateway yes, read-only nested mounts yes, host reachability

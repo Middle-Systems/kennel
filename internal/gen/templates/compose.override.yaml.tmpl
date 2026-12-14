@@ -1,8 +1,9 @@
 # Per-session additions to compose.yaml, written by `kennel prepare`. Not committed.
 # Protected paths are mounted read-only over the writable workspace; each parent directory is
 # pinned as its own mount point so it cannot be renamed away and replaced (kennel docs: decisions/0002).
-{{- if or .Mounts .Secrets}}
+{{- if or .Mounts .Secrets .MCPClient .MCPMounts}}
 services:
+{{- if or .Mounts .Secrets .MCPClient}}
   agent:
     volumes:
 {{- range .Mounts}}
@@ -23,6 +24,16 @@ services:
         bind:
           create_host_path: false
 {{- end}}
+{{- if .MCPClient}}
+      # The agent's MCP client configuration (kennel run passes --mcp-config), read-only. A directory,
+      # not the file, so a rewrite by `kennel prepare` is seen after a restart (decisions/0011).
+      - type: bind
+        source: {{.MCPClient | q}}
+        target: "/etc/kennel/mcp"
+        read_only: true
+        bind:
+          create_host_path: false
+{{- end}}
 {{- if .HideState}}
       # Hides the gateway's state directory (effective policy, audit log) from the agent.
       - type: tmpfs
@@ -33,6 +44,20 @@ services:
         tmpfs:
           size: 4096
           mode: 365
+{{- end}}
+{{- end}}
+{{- range .MCPMounts}}
+  # MCP secrets go to this one container only, never to the agent.
+  {{.Service}}:
+    volumes:
+{{- range .Mounts}}
+      - type: bind
+        source: {{.Source | q}}
+        target: {{.Target | q}}
+        read_only: true
+        bind:
+          create_host_path: false
+{{- end}}
 {{- end}}
 {{- else}}
 services: {}

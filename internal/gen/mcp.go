@@ -1,0 +1,146 @@
+package gen
+
+import (
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strconv"
+
+	"github.com/middle-systems/kennel/internal/config"
+	"github.com/middle-systems/kennel/internal/mcpgw"
+)
+
+// Paths inside containers that the MCP files refer to (ADR 0011).
+const (
+	// MCPClientDir is where the agent sees its MCP client configuration (read-only).
+	MCPClientDir = "/etc/kennel/mcp"
+	// MCPClientFile is what `kennel run` passes to Claude Code as --mcp-config.
+	MCPClientFile = MCPClientDir + "/mcp.json"
+	mcpCAPath     = "/run/kennel/ca.pem"
+)
+
+// MCPStateRel is the state subdirectory for MCP files, relative to the project root.
+const MCPStateRel = StateDirRel + "/mcp"
+
+// MCPClientDirRel is the state directory mounted into the agent at MCPClientDir.
+const MCPClientDirRel = MCPStateRel + "/agent"
+
+// MCPAuditDirs are the audit directories (relative to the project root) the MCP containers
+// write to; `prepare` creates them because the bind mounts never create host paths.
+func MCPAuditDirs(c *config.Config) []string {
+	var out []string
+	for _, m := range mcpViews(c) {
+		out = append(out, StateDirRel+"/audit/"+m.ProxyService())
+		if len(m.Forwards) > 0 {
+			out = append(out, StateDirRel+"/audit/"+m.EgressService())
+		}
+	}
+	return out
+}
+
+// MCPStateFiles renders the per-session MCP files: each server's proxy (and egress) config and the
+// agent's MCP client configuration. None holds a secret value, only in-container paths.
+func MCPStateFiles(c *config.Config) ([]File, error) {
+	if len(c.MCP.Servers) == 0 {
+		return nil, nil
+	}
+	var files []File
+	add := func(rel string, v any) error {
+		b, err := json.MarshalIndent(v, "", "  ")
+		if err != nil {
+			return err
+		}
+		files = append(files, File{Path: rel, Content: append(b, '\n'), Mode: 0o644, Kind: Generated})
+		return nil
+	}
+	type clientEntry struct {
+		Type string `json:"type"`
+		URL  string `json:"url"`
+	}
+	client := map[string]clientEntry{}
+	for _, s := range c.MCP.Servers {
+		p := mcpgw.ProxyConfig{
+			Version: mcpgw.Version,
+			Name:    s.Name,
+			Listen:  ":" + strconv.Itoa(s.ProxyPort()),
+			Path:    s.EndpointPath(),
+			Tools:   mcpgw.ToolFilter{Allow: s.Tools.Allow, Deny: s.Tools.Deny},
+		}
+		if s.IsRemote() {
+			p.Upstream = s.Remote
+			if s.CAFile != "" {
+				p.CAFile = mcpCAPath
+			}
+			if s.Auth != nil {
+				p.Auth = &mcpgw.Auth{Header: s.Auth.Header, Prefix: s.Auth.Prefix, SecretFile: "/run/secrets/" + s.Auth.Secret}
+			}
+		} else {
+			p.Upstream = fmt.Sprintf("http://mcp-%s:%d%s", s.Name, s.Port, s.EndpointPath())
+		}
+		if err := p.Validate(); err != nil {
+			return nil, fmt.Errorf("mcp server %q: internal error: generated proxy config is invalid: %w", s.Name, err)
+		}
+		dir := MCPStateRel + "/" + s.Name
+		if err := add(dir+"/proxy.json", p); err != nil {
+			return nil, err
+		}
+		if len(s.Egress) > 0 {
+			e := mcpgw.EgressConfig{Version: mcpgw.Version, Name: s.Name}
+			for _, eg := range s.Egress {
+				e.Forwards = append(e.Forwards, mcpgw.Forward{Name: eg.Name, Listen: eg.ListenPort(), Target: eg.Target, Note: eg.Note})
+			}
+			if err := e.Validate(); err != nil {
+				return nil, fmt.Errorf("mcp server %q: internal error: generated egress config is invalid: %w", s.Name, err)
+			}
+			if err := add(dir+"/egress.json", e); err != nil {
+				return nil, err
+			}
+		}
+		client[s.Name] = clientEntry{Type: "http", URL: s.URL()}
+	}
+	// encoding/json sorts map keys, so the client file is deterministic.
+	if err := add(MCPClientDirRel+"/mcp.json", map[string]any{"mcpServers": client}); err != nil {
+		return nil, err
+	}
+	sort.SliceStable(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	return files, nil
+}
+
+// MCPServiceMounts is the read-only file mounts for one MCP container.
+type MCPServiceMounts struct {
+	Service string
+	Mounts  []SecretMount
+}
+
+// mcpMounts maps each server's secrets (and CA file) to the one container that needs them: the
+// server itself for a local server, kennel's proxy for a remote one. sources is keyed
+// "<server>/<secret>" and "<server>/ca_file", with ~ already expanded.
+func mcpMounts(c *config.Config, sources map[string]string) ([]MCPServiceMounts, error) {
+	var out []MCPServiceMounts
+	for _, s := range c.MCP.Servers {
+		m := MCPServiceMounts{Service: "mcp-" + s.Name}
+		if s.IsRemote() {
+			m.Service = "mcpproxy-" + s.Name
+		}
+		for _, sec := range s.Secrets {
+			src, ok := sources[s.Name+"/"+sec.Name]
+			if !ok {
+				return nil, fmt.Errorf("mcp server %q: secret %q has no resolved source file", s.Name, sec.Name)
+			}
+			m.Mounts = append(m.Mounts, SecretMount{Source: src, Target: "/run/secrets/" + sec.Name})
+		}
+		if s.CAFile != "" {
+			src, ok := sources[s.Name+"/ca_file"]
+			if !ok {
+				return nil, fmt.Errorf("mcp server %q: ca_file has no resolved source", s.Name)
+			}
+			m.Mounts = append(m.Mounts, SecretMount{Source: src, Target: mcpCAPath})
+		}
+		if len(m.Mounts) > 0 {
+			sort.Slice(m.Mounts, func(i, j int) bool { return m.Mounts[i].Target < m.Mounts[j].Target })
+			out = append(out, m)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Service < out[j].Service })
+	return out, nil
+}

@@ -5,6 +5,16 @@
 # The agent has no route out: it is attached only to the `sandbox` network, and the only thing on
 # that network is the gateway, which enforces the policy and runs in a separate container the agent
 # cannot modify. Edit .kennel/config.yaml and re-run `kennel init` to change this file.
+{{- if .MCP}}
+#
+# MCP servers (mcp.servers in .kennel/config.yaml) add, per server:
+#
+#   agent --sandbox--> mcpproxy-NAME --mcp-NAME (internal)--> mcp-NAME --> mcpegress-NAME --egress--> declared targets
+#   agent --sandbox--> mcpproxy-NAME --egress--> the one declared remote endpoint             (remote servers)
+#
+# The agent is never on an mcp-NAME network: kennel's proxy (audit, tool filter) is its only way in,
+# and the egress forwarder (fixed targets only) is the server's only way out.
+{{- end}}
 #
 # The per-session parts (policy, audit log, protected-path mounts, secrets) live in
 # {{.StateRel}}/compose.override.yaml, written by `kennel prepare`. Always pass both files.
@@ -18,6 +28,16 @@ networks:
     driver_opts:
       com.docker.network.bridge.gateway_mode_ipv4: isolated
   egress: {}
+{{- range .MCP}}
+{{- if not .Remote}}
+  {{.Network}}:
+    # {{.Name}}'s own network: its MCP server, kennel's proxy in front of it and its egress
+    # forwarder. Internal and host-isolated like `sandbox`; the agent is not on it.
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+{{- end}}
+{{- end}}
 
 volumes:
   agent-home: {}
@@ -102,6 +122,10 @@ services:
     depends_on:
       gateway:
         condition: service_healthy
+{{- range .MCP}}
+      {{.ProxyService}}:
+        condition: service_healthy
+{{- end}}
     init: true
     working_dir: /workspace
     stdin_open: true
@@ -149,4 +173,119 @@ services:
       - type: volume
         source: {{.Volume}}
         target: /workspace/{{.Path}}
+{{- end}}
+{{- range $m := .MCP}}
+
+  # ---- MCP server "{{$m.Name}}" (kennel docs: decisions/0011) ----
+  # The agent reaches it only as {{$m.URL}}, through kennel's audit proxy.
+  {{$m.ProxyService}}:
+    image: ${KENNEL_GATEWAY_IMAGE:-kennel-gateway:local}
+    entrypoint: ["/kennel", "mcp-proxy"]
+    command: ["--config", "/etc/kennel/mcp/proxy.json", "--audit-dir", "/var/log/kennel", "--audit-max-size-mb", "{{$.Cfg.Gateway.AuditMaxSizeMB}}", "--audit-max-files", "{{$.Cfg.Gateway.AuditMaxFiles}}"]
+    healthcheck:
+      test: ["CMD", "/kennel", "mcp-proxy", "healthcheck"]
+      interval: 2s
+      timeout: 3s
+      start_period: 3s
+      retries: 3
+    networks:
+      sandbox:
+        aliases: [{{$m.Name}}]
+{{- if $m.Remote}}
+      # Remote server: the proxy dials exactly one declared endpoint, nothing a request carries.
+      egress: {}
+{{- else}}
+      {{$m.Network}}: {}
+    depends_on:
+      {{$m.ServerService}}:
+        condition: service_started
+{{- end}}
+    user: "${KENNEL_UID:-1000}:${KENNEL_GID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: {{$.Cfg.Gateway.Memory}}
+    pids_limit: {{$.Cfg.Gateway.PidsLimit}}
+    restart: unless-stopped
+    volumes:
+      - type: bind
+        source: {{$.StateEnv}}/mcp/{{$m.Name}}
+        target: /etc/kennel/mcp
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: {{$.StateEnv}}/audit/{{$m.ProxyService}}
+        target: /var/log/kennel
+        bind:
+          create_host_path: false
+{{- if not $m.Remote}}
+
+  {{$m.ServerService}}:
+    image: {{$m.Image | q}}
+    # Only on its own network: it can talk to kennel's proxy and egress forwarder, nothing else.
+    networks: [{{$m.Network}}]
+{{- if $m.Forwards}}
+    depends_on:
+      {{$m.EgressService}}:
+        condition: service_healthy
+{{- end}}
+    # Your uid, not the image's: non-root, and able to read the secret files you own (with every
+    # capability dropped, even root could not read a 0600 file belonging to someone else).
+    user: "${KENNEL_UID:-1000}:${KENNEL_GID:-1000}"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=256m,mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: {{$m.Memory}}
+    pids_limit: {{$m.Pids}}
+    restart: unless-stopped
+{{- if $m.Env}}
+    environment:
+{{- range $m.Env}}
+      {{.Key}}: {{.Value | q}}
+{{- end}}
+{{- end}}
+{{- if $m.Forwards}}
+
+  {{$m.EgressService}}:
+    image: ${KENNEL_GATEWAY_IMAGE:-kennel-gateway:local}
+    entrypoint: ["/kennel", "mcp-egress"]
+    command: ["--config", "/etc/kennel/mcp/egress.json", "--audit-dir", "/var/log/kennel", "--audit-max-size-mb", "{{$.Cfg.Gateway.AuditMaxSizeMB}}", "--audit-max-files", "{{$.Cfg.Gateway.AuditMaxFiles}}"]
+    healthcheck:
+      test: ["CMD", "/kennel", "mcp-egress", "healthcheck"]
+      interval: 2s
+      timeout: 3s
+      start_period: 3s
+      retries: 3
+    networks:
+      {{$m.Network}}:
+        # The names {{$m.Name}} dials. Each port relays to one fixed target:
+{{- range $m.Forwards}}
+        #   {{.Name}}:{{.Listen}} -> {{.Target}}
+{{- end}}
+        aliases: [{{range $i, $f := $m.Forwards}}{{if $i}}, {{end}}{{$f.Name}}{{end}}]
+      egress: {}
+    user: "${KENNEL_UID:-1000}:${KENNEL_GID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: {{$.Cfg.Gateway.Memory}}
+    pids_limit: {{$.Cfg.Gateway.PidsLimit}}
+    restart: unless-stopped
+    volumes:
+      - type: bind
+        source: {{$.StateEnv}}/mcp/{{$m.Name}}
+        target: /etc/kennel/mcp
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: {{$.StateEnv}}/audit/{{$m.EgressService}}
+        target: /var/log/kennel
+        bind:
+          create_host_path: false
+{{- end}}
+{{- end}}
 {{- end}}

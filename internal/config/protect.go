@@ -60,5 +60,5 @@ func (c *Config) Relaxations() []string {
 	if c.Agent.MCPConnectors {
 		out = append(out, "agent.mcp_connectors: claude.ai MCP connector traffic is allowed through the gateway")
 	}
-	return out
+	return append(out, c.mcpRelaxations()...)
 }
