@@ -6,3 +6,5 @@
 - Renamed from the working name `cellwall` to Kennel (`kennel`, `.kennel/`, `KENNEL_*`); MIT licence.
 - MCP servers (`mcp.servers`): local images or remote endpoints behind a per-server audit proxy with a tool filter; fixed-target egress for local servers; `verify` check 13 (ADR 0011).
 - `kennel up` now removes containers of services no longer in the compose file (`--remove-orphans`).
+- Every agent image now installs python3: `kennel verify` needs it for its probes, and Go-only (and other) projects failed every check without it.
+- Containers no longer run as your uid (ADR 0012): the gateway and MCP proxies/forwarders run as 65532 (`prepare` grants it the audit directories with a POSIX ACL on Linux; `unsafe.kennel_runs_as_user` reverts), each MCP server as its own uid (61001, ... or `user:`), and MCP secrets are staged for the reader by a network-less `mcpsecrets-NAME` step instead of mounted.

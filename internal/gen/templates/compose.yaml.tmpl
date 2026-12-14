@@ -41,6 +41,11 @@ networks:
 
 volumes:
   agent-home: {}
+{{- range .MCP}}
+{{- if .Staged}}
+  {{.SecretsVolume}}: {}
+{{- end}}
+{{- end}}
 {{- if eq .Cfg.Workspace.Mode "volume"}}
   workspace: {}
 {{- end}}
@@ -88,7 +93,9 @@ services:
 {{- end}}
 {{- end}}
 {{- end}}
-    user: "${KENNEL_UID:-1000}:${KENNEL_GID:-1000}"
+    # kennel's own uid (65532), not yours, so an escape from the gateway does not land as you.
+    # `prepare` grants it the audit directory (unsafe.kennel_runs_as_user reverts this).
+    user: {{.KennelUser | q}}
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -196,11 +203,18 @@ services:
       egress: {}
 {{- else}}
       {{$m.Network}}: {}
+{{- end}}
+{{- if or (not $m.Remote) $m.Staged}}
     depends_on:
+{{- if not $m.Remote}}
       {{$m.ServerService}}:
         condition: service_started
+{{- else}}
+      {{$m.SecretsService}}:
+        condition: service_healthy
 {{- end}}
-    user: "${KENNEL_UID:-1000}:${KENNEL_GID:-1000}"
+{{- end}}
+    user: {{$.KennelUser | q}}
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -219,20 +233,34 @@ services:
         target: /var/log/kennel
         bind:
           create_host_path: false
+{{- if and $m.Remote $m.Staged}}
+      # The auth secret and CA file, staged for this proxy's uid by {{$m.SecretsService}}.
+      - type: volume
+        source: {{$m.SecretsVolume}}
+        target: /run/secrets
+        read_only: true
+        volume:
+          nocopy: true
+{{- end}}
 {{- if not $m.Remote}}
 
   {{$m.ServerService}}:
     image: {{$m.Image | q}}
     # Only on its own network: it can talk to kennel's proxy and egress forwarder, nothing else.
     networks: [{{$m.Network}}]
-{{- if $m.Forwards}}
+{{- if or $m.Forwards $m.Staged}}
     depends_on:
+{{- if $m.Forwards}}
       {{$m.EgressService}}:
         condition: service_healthy
 {{- end}}
-    # Your uid, not the image's: non-root, and able to read the secret files you own (with every
-    # capability dropped, even root could not read a 0600 file belonging to someone else).
-    user: "${KENNEL_UID:-1000}:${KENNEL_GID:-1000}"
+{{- if $m.Staged}}
+      {{$m.SecretsService}}:
+        condition: service_healthy
+{{- end}}
+{{- end}}
+    # A uid of its own: never root, never yours, never another server's or kennel's (ADR 0011).
+    user: "{{$m.UID}}:{{$m.GID}}"
     read_only: true
     tmpfs:
       - /tmp:rw,nosuid,nodev,size=256m,mode=1777
@@ -246,6 +274,17 @@ services:
 {{- range $m.Env}}
       {{.Key}}: {{.Value | q}}
 {{- end}}
+{{- end}}
+{{- if $m.Staged}}
+    volumes:
+      # Copies of the declared secrets, owned by this server's uid (0400), staged by
+      # {{$m.SecretsService}}. Your secret files themselves are never mounted here.
+      - type: volume
+        source: {{$m.SecretsVolume}}
+        target: /run/secrets
+        read_only: true
+        volume:
+          nocopy: true
 {{- end}}
 {{- if $m.Forwards}}
 
@@ -267,7 +306,7 @@ services:
 {{- end}}
         aliases: [{{range $i, $f := $m.Forwards}}{{if $i}}, {{end}}{{$f.Name}}{{end}}]
       egress: {}
-    user: "${KENNEL_UID:-1000}:${KENNEL_GID:-1000}"
+    user: {{$.KennelUser | q}}
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -287,5 +326,37 @@ services:
         bind:
           create_host_path: false
 {{- end}}
+{{- end}}
+{{- if $m.Staged}}
+
+  # Copies {{$m.Name}}'s secrets into {{$m.SecretsVolume}}, owned by {{$m.StageUID}}:{{$m.StageGID}} with mode 0400, then
+  # idles. Root with exactly CHOWN (hand the copies over) and DAC_READ_SEARCH (read your 0600
+  # files); no network, read-only root, kennel's own binary only (ADR 0011).
+  {{$m.SecretsService}}:
+    image: ${KENNEL_GATEWAY_IMAGE:-kennel-gateway:local}
+    entrypoint: ["/kennel", "mcp-secrets"]
+    command: ["--from", "/in", "--to", "/out", "--uid", "{{$m.StageUID}}", "--gid", "{{$m.StageGID}}"]
+    healthcheck:
+      test: ["CMD", "/kennel", "mcp-secrets", "healthcheck", "--to", "/out", "--uid", "{{$m.StageUID}}", "--gid", "{{$m.StageGID}}"]
+      interval: 2s
+      timeout: 3s
+      start_period: 3s
+      retries: 3
+    network_mode: none
+    user: "0:0"
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_READ_SEARCH]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 32m
+    pids_limit: 16
+    restart: unless-stopped
+    volumes:
+      # Your secret files are bind-mounted under /in by .kennel/state/compose.override.yaml.
+      - type: volume
+        source: {{$m.SecretsVolume}}
+        target: /out
+        volume:
+          nocopy: true
 {{- end}}
 {{- end}}

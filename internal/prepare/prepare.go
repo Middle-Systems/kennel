@@ -143,6 +143,9 @@ func Run(opts Options) (*Result, error) {
 		}
 	}
 	chownIfRoot(filepath.Join(stateDir, "audit"), uid, gid)
+	if err := grantKennel(cfg, filepath.Join(stateDir, "audit")); err != nil {
+		return nil, err
+	}
 	res.record(root, writeIf(filepath.Join(stateDir, "policy", "policy.json"), canon))
 
 	// Protected paths, cache directories, secrets.

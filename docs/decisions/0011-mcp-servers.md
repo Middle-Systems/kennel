@@ -1,6 +1,6 @@
 # 0011: MCP servers as the path to tools and local systems
 
-Status: accepted (implementation unverified against a live engine: see "Evidence still needed").
+Status: accepted (topology assumptions confirmed on Docker Desktop; the full stack not yet run live: see "Evidence").
 
 ## Context
 
@@ -36,8 +36,9 @@ agent --sandbox--> mcpproxy-NAME --egress--> the one declared remote endpoint   
   tool allow/deny list, and (remote servers) adds an auth header from a secret the agent never
   sees.
 - **`mcp-NAME`** (local only) is on its own internal, host-isolated network and nothing else: it
-  can reach only kennel's proxy and egress forwarder. It runs as the sandbox uid with every
-  capability dropped, a read-only root filesystem and `no-new-privileges`.
+  can reach only kennel's proxy and egress forwarder. It runs as a uid of its own (never root,
+  never yours: ADR 0012) with every capability dropped, a read-only root filesystem and
+  `no-new-privileges`.
 - **`mcpegress-NAME`** (local, only if `egress` is declared) relays fixed ports to fixed
   `host:port` targets. The server dials `moonraker:7125`; the forwarder connects to
   `192.168.1.245:7125` and nowhere else. It listens only on its address on `mcp-NAME` (never on
@@ -60,10 +61,12 @@ agent --sandbox--> mcpproxy-NAME --egress--> the one declared remote endpoint   
   at `/etc/kennel/mcp/mcp.json`, and `kennel run` passes it to Claude Code with `--mcp-config`,
   which adds to the project's own servers. A rewritten client config could only point at things
   already on the sandbox network.
-- **Secrets are file mounts.** kennel never reads a secret on the host, and cannot wrap an
-  arbitrary image's entrypoint, so a local server gets `/run/secrets/<name>` (plus, optionally, a
-  variable holding that *path*). A remote server's auth secret is mounted into kennel's proxy,
-  which reads it at start-up. Neither ever reaches the agent.
+- **Secrets are files, staged for the reader.** kennel never reads a secret on the host, and cannot
+  wrap an arbitrary image's entrypoint, so a local server gets `/run/secrets/<name>` (plus,
+  optionally, a variable holding that *path*). Those are copies made by `mcpsecrets-NAME` for the
+  server's uid; your files are never mounted into the server (ADR 0012). A remote server's auth
+  secret is staged the same way for kennel's proxy, which reads it at start-up. Neither ever
+  reaches the agent.
 - **Tool filtering lives in the proxy**, where the agent cannot bypass it, rather than in Claude
   Code permissions. A message the proxy might read differently from the server (a repeated key,
   exactly or up to case) is refused outright: `encoding/json` folds key case with the last key
@@ -80,7 +83,10 @@ can reach, its auth header and tool filter. Listed as relaxations: an auth secre
 `http://` (readable by anything on that network), and an egress target that is a name or public
 address (possibly the internet; not checked by the gateway's policy).
 
-## Evidence still needed (spike S11, `spikes/s11_mcp_lan.sh`)
+## Evidence (spike S11, `spikes/s11_mcp_lan.sh`)
+
+Items 1 and 2 pass on Windows / Docker Desktop (WSL2), 2026-12-14 (docs/spikes.md); Linux Docker
+Engine and item 3 are still to run.
 
 1. A container on a user-defined bridge reaches a LAN host on Docker Desktop/WSL2 and macOS (it
    does on Linux Docker Engine by NAT; unverified elsewhere).

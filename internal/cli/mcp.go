@@ -65,3 +65,49 @@ func newMCPCmd(g *globalFlags, use, short string, run func(context.Context, mcpg
 	cmd.AddCommand(hc)
 	return cmd
 }
+
+// newMCPSecretsCmd stages an MCP server's secrets for its own uid (ADR 0011), then stays idle so
+// compose treats it as a healthy service. Hidden: the generated compose file starts it.
+func newMCPSecretsCmd(g *globalFlags) *cobra.Command {
+	var o mcpgw.StageOptions
+	cmd := &cobra.Command{
+		Use:    "mcp-secrets",
+		Short:  "Copy an MCP server's secrets into its volume, owned by its uid (used inside its container)",
+		Hidden: true,
+		Args:   cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			names, err := mcpgw.StageSecrets(o)
+			if err != nil {
+				return err
+			}
+			lg, err := newLogger(cmd, "info", "json", g.Verbose)
+			if err != nil {
+				return err
+			}
+			lg.Info("mcp-secrets: staged", "files", names, "uid", o.UID, "gid", o.GID)
+			mcpgw.HoldStaged(cmd.Context())
+			return nil
+		},
+	}
+	f := cmd.Flags()
+	f.StringVar(&o.From, "from", "/in", "directory of mounted secret files (read-only)")
+	f.StringVar(&o.To, "to", "/out", "the volume the server mounts at /run/secrets")
+	f.IntVar(&o.UID, "uid", 0, "uid of the container that reads the secrets")
+	f.IntVar(&o.GID, "gid", 0, "gid of the container that reads the secrets")
+
+	var to string
+	var uid, gid int
+	hc := &cobra.Command{
+		Use:   "healthcheck",
+		Short: "Exit 0 once the secrets are staged for the reader",
+		Args:  cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			return mcpgw.CheckStaged(to, uid, gid)
+		},
+	}
+	hc.Flags().StringVar(&to, "to", "/out", "the staged directory")
+	hc.Flags().IntVar(&uid, "uid", 0, "expected owner uid")
+	hc.Flags().IntVar(&gid, "gid", 0, "expected owner gid")
+	cmd.AddCommand(hc)
+	return cmd
+}

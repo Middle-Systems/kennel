@@ -1,4 +1,4 @@
-# kennel:generated sha256=cf7959a35ad6b659111931e255a400d59fe24b4b5128a9c54f261188b0710a39
+# kennel:generated sha256=a24a6f9336fa0123cc1da7acc3d37f84d1a80aea455f05b0eee3f6143bab57ee
 # Agent image for go-http.
 # Built on the HOST network (not sandboxed). At run time the container is attached only to the
 # internal `sandbox` network, so it reaches the internet only through the gateway.
@@ -39,6 +39,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
       libc6-dev \
       make \
       procps \
+      python3 \
       ripgrep \
       unzip
 

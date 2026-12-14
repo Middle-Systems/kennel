@@ -1,7 +1,8 @@
 package verify
 
 // The probes are small Python programs run inside the agent container. Python is used because the
-// agent image always has it and its socket and ssl modules can express every attempt precisely.
+// generator installs it in every agent image (gen.aptPackages) and its socket and ssl modules can
+// express every attempt precisely.
 // Each prints exactly one JSON document on its last line.
 
 // pyProxy sends raw requests to the proxy named by $HTTPS_PROXY (so the proxy environment is

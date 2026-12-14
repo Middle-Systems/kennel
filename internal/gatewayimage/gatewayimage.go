@@ -204,6 +204,12 @@ func ensureEmbedded(ctx context.Context, o Options, exists bool, label string) (
 	bin, ok := embedded(arch)
 	if !ok {
 		if exists {
+			// Nothing to compare the image with: it was built by another kennel (typically an
+			// installed release), so it can lack commands this binary's compose file uses.
+			if o.Log != nil {
+				_, _ = fmt.Fprintf(o.Log, "warning: this %s build of kennel carries no gateway binary, so the existing image %s is used as is and may be from another kennel version.\n"+
+					"  If containers fail with `unknown command`, rebuild it from this source: `make gateway-image` (on Windows, see docs/troubleshooting.md)\n", o.GOOS, o.Image)
+			}
 			return Present, nil
 		}
 		return 0, fmt.Errorf("the gateway image %s does not exist, and this %s build of kennel does not carry a gateway for %s\n"+

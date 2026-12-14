@@ -277,7 +277,13 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if msgs, batch, err = parseMessages(body); err != nil {
 			// What cannot be parsed cannot be audited or filtered, so it is not forwarded.
-			deny(http.StatusBadRequest, "invalid-json-rpc", err.Error())
+			// A repeated key is not a broken client but an attempt to make the proxy and the server read
+			// one message two ways (a filter bypass), so it gets its own reason in the audit log.
+			reason := "invalid-json-rpc"
+			if errors.Is(err, errAmbiguous) {
+				reason = "ambiguous-json-rpc"
+			}
+			deny(http.StatusBadRequest, reason, err.Error())
 			return
 		}
 	}

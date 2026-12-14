@@ -47,7 +47,8 @@ services:
 {{- end}}
 {{- end}}
 {{- range .MCPMounts}}
-  # MCP secrets go to this one container only, never to the agent.
+  # Your MCP secret files go to this staging container only: it copies them for the reader's uid.
+  # Never to the agent, and never to the third-party server image itself (ADR 0011).
   {{.Service}}:
     volumes:
 {{- range .Mounts}}

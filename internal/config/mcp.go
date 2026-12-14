@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -141,6 +142,19 @@ func (c *Config) validateMCP(bad func(key, format string, args ...any)) {
 			}
 		}
 	}
+	// Each server gets its own uid, so one compromised server cannot read another's files.
+	byUID := map[int]string{}
+	ids := c.MCPServerIDs()
+	for _, s := range c.MCP.Servers {
+		id, ok := ids[s.Name]
+		if !ok {
+			continue
+		}
+		if other, dup := byUID[id[0]]; dup {
+			bad("mcp.servers", "%q and %q would run as the same uid %d; give each its own `user`", other, s.Name, id[0])
+		}
+		byUID[id[0]] = s.Name
+	}
 }
 
 func (c *Config) validateMCPLocal(key string, s MCPServer, bad func(key, format string, args ...any)) {
@@ -161,6 +175,11 @@ func (c *Config) validateMCPLocal(key string, s MCPServer, bad func(key, format 
 	}
 	if s.Memory != "" {
 		checkMemFn(bad, key+".memory", s.Memory, 32<<20)
+	}
+	if s.User != "" {
+		if _, _, err := ParseMCPUser(s.User); err != nil {
+			bad(key+".user", "%v", err)
+		}
 	}
 	if s.PidsLimit != 0 && (s.PidsLimit < 16 || s.PidsLimit > 10000) {
 		bad(key+".pids_limit", "must be 16-10000 (got %d)", s.PidsLimit)
@@ -213,8 +232,8 @@ func (c *Config) validateMCPLocal(key string, s MCPServer, bad func(key, format 
 }
 
 func (c *Config) validateMCPRemote(key string, s MCPServer, bad func(key, format string, args ...any)) {
-	if s.Path != "" || len(s.Env) > 0 || len(s.Egress) > 0 || s.Memory != "" || s.PidsLimit != 0 {
-		bad(key, "path, env, egress, memory and pids_limit apply to local servers only (a remote server's path is part of remote)")
+	if s.Path != "" || len(s.Env) > 0 || len(s.Egress) > 0 || s.Memory != "" || s.PidsLimit != 0 || s.User != "" {
+		bad(key, "path, env, egress, memory, pids_limit and user apply to local servers only (a remote server's path is part of remote)")
 	}
 	u, err := url.Parse(s.Remote)
 	switch {
@@ -368,4 +387,62 @@ func checkMemFn(bad func(key, format string, args ...any), key, v string, minByt
 	for _, msg := range p {
 		bad(key, "%s", strings.TrimPrefix(msg, key+": "))
 	}
+}
+
+// Reserved uids (ADR 0011). kennel's own containers run as KennelUID; MCP servers get
+// MCPUIDBase+1, +2, ... in name order unless `user` is set.
+const (
+	KennelUID  = 65532
+	MCPUIDBase = 61000
+)
+
+// ParseMCPUser parses "uid" or "uid:gid" (gid defaults to uid). Both must be numeric and positive:
+// a name would be resolved by the image's /etc/passwd, which the image controls.
+func ParseMCPUser(s string) (uid, gid int, err error) {
+	u, g, hasGID := strings.Cut(s, ":")
+	uid, err = strconv.Atoi(u)
+	if err != nil {
+		return 0, 0, fmt.Errorf("%q: uid must be a number", s)
+	}
+	gid = uid
+	if hasGID {
+		if gid, err = strconv.Atoi(g); err != nil {
+			return 0, 0, fmt.Errorf("%q: gid must be a number", s)
+		}
+	}
+	if uid <= 0 || gid <= 0 || uid > 1<<31-2 || gid > 1<<31-2 {
+		return 0, 0, fmt.Errorf("%q: uid and gid must be positive (never root)", s)
+	}
+	if uid == KennelUID {
+		return 0, 0, fmt.Errorf("%q: uid %d is reserved for kennel's own containers", s, KennelUID)
+	}
+	return uid, gid, nil
+}
+
+// MCPServerIDs returns each local server's effective uid and gid: its `user`, or MCPUIDBase plus
+// its position in name order. Remote servers have no container of their own and are omitted.
+func (c *Config) MCPServerIDs() map[string][2]int {
+	var names []string
+	for _, s := range c.MCP.Servers {
+		if !s.IsRemote() {
+			names = append(names, s.Name)
+		}
+	}
+	sort.Strings(names)
+	out := map[string][2]int{}
+	for i, n := range names {
+		for _, s := range c.MCP.Servers {
+			if s.Name != n {
+				continue
+			}
+			uid, gid := MCPUIDBase+i+1, MCPUIDBase+i+1
+			if s.User != "" {
+				if u, g, err := ParseMCPUser(s.User); err == nil {
+					uid, gid = u, g
+				}
+			}
+			out[n] = [2]int{uid, gid}
+		}
+	}
+	return out
 }

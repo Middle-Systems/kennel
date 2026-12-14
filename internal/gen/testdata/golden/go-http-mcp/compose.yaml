@@ -1,4 +1,4 @@
-# kennel:generated sha256=878a66705ed897af79727e0f61b32a4d7004d502a7522f64674803a05c5770a9
+# kennel:generated sha256=aed228c2fd714e2c565d79dfe86b022b389793fdd9b038048917bbdccb14bd4b
 # Sandbox topology for go-http (kennel docs: architecture.md).
 #
 #   agent   --sandbox (internal, host-isolated)-->  gateway  --egress-->  internet
@@ -36,6 +36,8 @@ networks:
 
 volumes:
   agent-home: {}
+  mcpsecrets-printer: {}
+  mcpsecrets-printer-remote: {}
 
 services:
   gateway:
@@ -50,7 +52,9 @@ services:
       - "--audit-max-files"
       - "5"
     networks: [sandbox, egress]
-    user: "${KENNEL_UID:-1000}:${KENNEL_GID:-1000}"
+    # kennel's own uid (65532), not yours, so an escape from the gateway does not land as you.
+    # `prepare` grants it the audit directory (unsafe.kennel_runs_as_user reverts this).
+    user: "65532:65532"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -145,7 +149,7 @@ services:
     depends_on:
       mcp-printer:
         condition: service_started
-    user: "${KENNEL_UID:-1000}:${KENNEL_GID:-1000}"
+    user: "65532:65532"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -172,9 +176,10 @@ services:
     depends_on:
       mcpegress-printer:
         condition: service_healthy
-    # Your uid, not the image's: non-root, and able to read the secret files you own (with every
-    # capability dropped, even root could not read a 0600 file belonging to someone else).
-    user: "${KENNEL_UID:-1000}:${KENNEL_GID:-1000}"
+      mcpsecrets-printer:
+        condition: service_healthy
+    # A uid of its own: never root, never yours, never another server's or kennel's (ADR 0011).
+    user: "61001:61001"
     read_only: true
     tmpfs:
       - /tmp:rw,nosuid,nodev,size=256m,mode=1777
@@ -187,6 +192,15 @@ services:
       HOME: "/tmp"
       LOG_LEVEL: "info"
       MOONRAKER_API_KEY_FILE: "/run/secrets/moonraker_api_key"
+    volumes:
+      # Copies of the declared secrets, owned by this server's uid (0400), staged by
+      # mcpsecrets-printer. Your secret files themselves are never mounted here.
+      - type: volume
+        source: mcpsecrets-printer
+        target: /run/secrets
+        read_only: true
+        volume:
+          nocopy: true
 
   mcpegress-printer:
     image: ${KENNEL_GATEWAY_IMAGE:-kennel-gateway:local}
@@ -205,7 +219,7 @@ services:
         #   webcam:80 -> 192.168.1.245:80
         aliases: [moonraker, webcam]
       egress: {}
-    user: "${KENNEL_UID:-1000}:${KENNEL_GID:-1000}"
+    user: "65532:65532"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -225,6 +239,36 @@ services:
         bind:
           create_host_path: false
 
+  # Copies printer's secrets into mcpsecrets-printer, owned by 61001:61001 with mode 0400, then
+  # idles. Root with exactly CHOWN (hand the copies over) and DAC_READ_SEARCH (read your 0600
+  # files); no network, read-only root, kennel's own binary only (ADR 0011).
+  mcpsecrets-printer:
+    image: ${KENNEL_GATEWAY_IMAGE:-kennel-gateway:local}
+    entrypoint: ["/kennel", "mcp-secrets"]
+    command: ["--from", "/in", "--to", "/out", "--uid", "61001", "--gid", "61001"]
+    healthcheck:
+      test: ["CMD", "/kennel", "mcp-secrets", "healthcheck", "--to", "/out", "--uid", "61001", "--gid", "61001"]
+      interval: 2s
+      timeout: 3s
+      start_period: 3s
+      retries: 3
+    network_mode: none
+    user: "0:0"
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_READ_SEARCH]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 32m
+    pids_limit: 16
+    restart: unless-stopped
+    volumes:
+      # Your secret files are bind-mounted under /in by .kennel/state/compose.override.yaml.
+      - type: volume
+        source: mcpsecrets-printer
+        target: /out
+        volume:
+          nocopy: true
+
   # ---- MCP server "printer-remote" (kennel docs: decisions/0011) ----
   # The agent reaches it only as http://printer-remote:8080/mcp, through kennel's audit proxy.
   mcpproxy-printer-remote:
@@ -242,7 +286,10 @@ services:
         aliases: [printer-remote]
       # Remote server: the proxy dials exactly one declared endpoint, nothing a request carries.
       egress: {}
-    user: "${KENNEL_UID:-1000}:${KENNEL_GID:-1000}"
+    depends_on:
+      mcpsecrets-printer-remote:
+        condition: service_healthy
+    user: "65532:65532"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -261,3 +308,40 @@ services:
         target: /var/log/kennel
         bind:
           create_host_path: false
+      # The auth secret and CA file, staged for this proxy's uid by mcpsecrets-printer-remote.
+      - type: volume
+        source: mcpsecrets-printer-remote
+        target: /run/secrets
+        read_only: true
+        volume:
+          nocopy: true
+
+  # Copies printer-remote's secrets into mcpsecrets-printer-remote, owned by 65532:65532 with mode 0400, then
+  # idles. Root with exactly CHOWN (hand the copies over) and DAC_READ_SEARCH (read your 0600
+  # files); no network, read-only root, kennel's own binary only (ADR 0011).
+  mcpsecrets-printer-remote:
+    image: ${KENNEL_GATEWAY_IMAGE:-kennel-gateway:local}
+    entrypoint: ["/kennel", "mcp-secrets"]
+    command: ["--from", "/in", "--to", "/out", "--uid", "65532", "--gid", "65532"]
+    healthcheck:
+      test: ["CMD", "/kennel", "mcp-secrets", "healthcheck", "--to", "/out", "--uid", "65532", "--gid", "65532"]
+      interval: 2s
+      timeout: 3s
+      start_period: 3s
+      retries: 3
+    network_mode: none
+    user: "0:0"
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_READ_SEARCH]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 32m
+    pids_limit: 16
+    restart: unless-stopped
+    volumes:
+      # Your secret files are bind-mounted under /in by .kennel/state/compose.override.yaml.
+      - type: volume
+        source: mcpsecrets-printer-remote
+        target: /out
+        volume:
+          nocopy: true

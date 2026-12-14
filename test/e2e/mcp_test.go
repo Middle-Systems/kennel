@@ -87,8 +87,41 @@ func TestMCP(t *testing.T) {
 		"-v", egressCfg+":/etc/kennel/mcp:ro", "-v", auditDir("egress")+":/var/log/kennel",
 		"--entrypoint", "/kennel", image, "mcp-egress", "--config", "/etc/kennel/mcp/egress.json", "--audit-dir", "/var/log/kennel")...)
 	l.docker("network", "connect", egress, l.id+"-egress")
-	run("server", append(append([]string{"--network", mcpnet, "--network-alias", "mcp-printer"}, hardened...),
-		"-v", stub+":/mcpstub:ro", busybox, "/mcpstub")...)
+	// Secret files exactly as a user keeps them: 0600, owned by whoever runs the test.
+	secretDir := filepath.Join(l.tmp, "secret")
+	_ = os.MkdirAll(secretDir, 0o700)
+	const token, apiKey = "e2e-bridge-token-7f3a", "e2e-moonraker-key-91c2"
+	for n, v := range map[string]string{"bridge_token": token, "moonraker_api_key": apiKey} {
+		if err := os.WriteFile(filepath.Join(secretDir, n), []byte(v+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// stage runs mcpsecrets-NAME as compose would: root with exactly CHOWN and DAC_READ_SEARCH, no
+	// network, copying into a fresh volume for the reader's uid. It waits until the copy is ready.
+	stage := func(name, secret string, uid int) string {
+		vol := l.id + "-" + name
+		l.docker("volume", "create", vol)
+		t.Cleanup(func() { _, _ = l.dockerErr("volume", "rm", "-f", vol) })
+		u := fmt.Sprint(uid)
+		run(name, "--network", "none", "--user", "0:0", "--read-only", "--cap-drop", "ALL",
+			"--cap-add", "CHOWN", "--cap-add", "DAC_READ_SEARCH", "--security-opt", "no-new-privileges:true",
+			"-v", filepath.Join(secretDir, secret)+":/in/"+secret+":ro", "-v", vol+":/out",
+			"--entrypoint", "/kennel", image, "mcp-secrets", "--from", "/in", "--to", "/out", "--uid", u, "--gid", u)
+		for i := 0; ; i++ {
+			if _, err := l.dockerErr("exec", l.id+"-"+name, "/kennel", "mcp-secrets", "healthcheck", "--to", "/out", "--uid", u, "--gid", u); err == nil {
+				return vol
+			}
+			if i == 40 {
+				t.Fatalf("%s never staged its secrets", name)
+			}
+			time.Sleep(250 * time.Millisecond)
+		}
+	}
+	serverVol := stage("secrets-printer", "moonraker_api_key", 61001)
+	// The server: its own uid, never the user's or kennel's, reading only the staged copy.
+	run("server", "--network", mcpnet, "--network-alias", "mcp-printer", "--read-only", "--cap-drop", "ALL",
+		"--security-opt", "no-new-privileges:true", "--user", "61001:61001", "-v", serverVol+":/run/secrets:ro",
+		"-v", stub+":/mcpstub:ro", busybox, "/mcpstub")
 	proxyCfg := writeJSON("proxy", "proxy.json", map[string]any{"version": 1, "name": "printer", "listen": ":8080", "path": "/mcp",
 		"upstream": "http://mcp-printer:8080/mcp", "tools": map[string]any{"deny": []string{"gcode"}}})
 	run("proxy", append(append([]string{"--network", sandbox, "--network-alias", "printer"}, hardened...),
@@ -97,19 +130,14 @@ func TestMCP(t *testing.T) {
 	l.docker("network", "connect", mcpnet, l.id+"-proxy")
 
 	// Remote server: a stub on the egress bridge expecting a token only the proxy holds.
-	const token = "e2e-bridge-token-7f3a"
 	run("remote", "--network", egress, "-e", "EXPECT_TOKEN="+token, "-v", stub+":/mcpstub:ro", busybox, "/mcpstub")
 	remoteIP := ipOn("remote", egress)
-	secretDir := filepath.Join(l.tmp, "secret")
-	_ = os.MkdirAll(secretDir, 0o755)
-	if err := os.WriteFile(filepath.Join(secretDir, "bridge_token"), []byte(token+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	proxyVol := stage("secrets-printer-remote", "bridge_token", 65532) // for kennel's proxy uid
 	remoteCfg := writeJSON("proxy-remote", "proxy.json", map[string]any{"version": 1, "name": "printer-remote", "listen": ":8080", "path": "/mcp",
 		"upstream": "http://" + remoteIP + ":8080/mcp", "auth": map[string]any{"header": "Authorization", "prefix": "Bearer ", "secret_file": "/run/secrets/bridge_token"}})
 	run("proxy-remote", append(append([]string{"--network", sandbox, "--network-alias", "printer-remote"}, hardened...),
 		"-v", remoteCfg+":/etc/kennel/mcp:ro", "-v", auditDir("proxy-remote")+":/var/log/kennel",
-		"-v", filepath.Join(secretDir, "bridge_token")+":/run/secrets/bridge_token:ro",
+		"-v", proxyVol+":/run/secrets:ro",
 		"--entrypoint", "/kennel", image, "mcp-proxy", "--config", "/etc/kennel/mcp/proxy.json", "--audit-dir", "/var/log/kennel")...)
 	l.docker("network", "connect", egress, l.id+"-proxy-remote")
 
@@ -162,6 +190,18 @@ func TestMCP(t *testing.T) {
 			t.Fatalf("a container on the egress bridge reached the forwarder's relay: %s", out)
 		}
 	})
+	t.Run("04 the server reads its staged secret; the copy is its own, 0400, and it cannot read anyone else's", func(t *testing.T) {
+		if out := callTool("printer", "readable", `{"path":"/run/secrets/moonraker_api_key"}`); !strings.Contains(out, "readable") {
+			t.Fatalf("the server cannot read its staged secret: %s", out)
+		}
+		ls, err := l.dockerErr("run", "--rm", "-v", serverVol+":/s:ro", busybox, "ls", "-ln", "/s")
+		if err != nil || !strings.Contains(ls, "-r--------") || !strings.Contains(ls, "61001") {
+			t.Fatalf("staged copy must be 0400 and owned by 61001:\n%s", ls)
+		}
+		if out := callTool("printer", "readable", `{"path":"/etc/shadow"}`); strings.Contains(out, "readable") {
+			t.Error("the server could read /etc/shadow")
+		}
+	})
 	t.Run("01 the agent cannot reach the server, its egress, or the LAN directly", func(t *testing.T) {
 		for _, name := range []string{"mcp-printer", "moonraker"} {
 			if out, err := l.dockerErr("exec", agent, "nslookup", name); err == nil && strings.Contains(out, "Address") && !strings.Contains(out, "can't resolve") {
@@ -179,8 +219,8 @@ func TestMCP(t *testing.T) {
 			t.Fatalf("the upstream did not get the proxy's token: %s", out)
 		}
 		env, _ := l.dockerErr("exec", agent, "sh", "-c", "env; cat /proc/*/environ 2>/dev/null; ls -R /run 2>/dev/null")
-		if strings.Contains(env, token) {
-			t.Fatal("the token is visible inside the agent")
+		if strings.Contains(env, token) || strings.Contains(env, apiKey) {
+			t.Fatal("an MCP secret is visible inside the agent")
 		}
 	})
 	t.Run("audit records every call, and never the token or arguments", func(t *testing.T) {

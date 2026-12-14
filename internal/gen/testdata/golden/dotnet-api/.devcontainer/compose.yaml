@@ -1,4 +1,4 @@
-# kennel:generated sha256=cf37bdf6368a0e61c945fe2b7b803f5b8bd511a33f0742a4da49d364f135d8d6
+# kennel:generated sha256=1ef5b149217aabb1c6deddb0618bc4f2c878c2aa4632483463f0eab4e48e5c8f
 # Sandbox topology for dotnet-api (kennel docs: architecture.md).
 #
 #   agent   --sandbox (internal, host-isolated)-->  gateway  --egress-->  internet
@@ -38,7 +38,9 @@ services:
       - "--audit-max-files"
       - "5"
     networks: [sandbox, egress]
-    user: "${KENNEL_UID:-1000}:${KENNEL_GID:-1000}"
+    # kennel's own uid (65532), not yours, so an escape from the gateway does not land as you.
+    # `prepare` grants it the audit directory (unsafe.kennel_runs_as_user reverts this).
+    user: "65532:65532"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

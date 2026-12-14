@@ -1,4 +1,4 @@
-# kennel:generated sha256=e5433cb48eba5a32d41f3d826948fe16ea84c01f10ed3b3b1518e6fe44f3243b
+# kennel:generated sha256=caafeb4a4155321b6211c3bd668308031e4b55559384e3c5e880fad9a50e9a3a
 # Sandbox topology for rust-axum (kennel docs: architecture.md).
 #
 #   agent   --sandbox (internal, host-isolated)-->  gateway  --egress-->  internet
@@ -37,7 +37,9 @@ services:
       - "--audit-max-files"
       - "5"
     networks: [sandbox, egress]
-    user: "${KENNEL_UID:-1000}:${KENNEL_GID:-1000}"
+    # kennel's own uid (65532), not yours, so an escape from the gateway does not land as you.
+    # `prepare` grants it the audit directory (unsafe.kennel_runs_as_user reverts this).
+    user: "65532:65532"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

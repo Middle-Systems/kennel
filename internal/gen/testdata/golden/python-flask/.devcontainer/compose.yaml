@@ -1,4 +1,4 @@
-# kennel:generated sha256=ae40525eb9c7d17ca78028ac3bd45f2b152c0c91f7d3dfb0c44841f4dd72d0cf
+# kennel:generated sha256=3f2a6c7ed94484f4615495f062a919ccca943695588ecc56d64755de37a038f3
 # Sandbox topology for python-flask (kennel docs: architecture.md).
 #
 #   agent   --sandbox (internal, host-isolated)-->  gateway  --egress-->  internet
@@ -52,7 +52,9 @@ services:
         published: "5000"
         protocol: tcp
         host_ip: 127.0.0.1
-    user: "${KENNEL_UID:-1000}:${KENNEL_GID:-1000}"
+    # kennel's own uid (65532), not yours, so an escape from the gateway does not land as you.
+    # `prepare` grants it the audit directory (unsafe.kennel_runs_as_user reverts this).
+    user: "65532:65532"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

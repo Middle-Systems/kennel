@@ -78,8 +78,9 @@ systems, without giving it a route. What holds, and the test behind each claim:
 | Hard-blocked addresses stay blocked | the gateway's guard, private addresses allowed only because declared | `TestMCPRejects`, `TestProxyGuardRefusesHardBlockedUpstream`, `egress_test.go` |
 | The proxy's upstream cannot be changed by a request | fixed URL; Host, absolute-form URIs and paths ignored; redirects not followed | `TestProxyUpstreamCannotBeChanged`, `TestProxyRedirectNotFollowed` |
 | A filtered tool cannot be called | enforced in the proxy; ambiguous messages refused | `TestProxyToolFilter`, `TestProxyRefusesAmbiguousMessages` |
-| MCP secrets never reach the agent | mounted only into the server (local) or proxy (remote); state files hold paths only | `TestMCPOverrideMountsSecretsIntoOneContainerOnly`, `TestPrepareWritesMCPStateAndKeepsSecretsOut`; `verify` check 13 searches the agent's processes and `/run/secrets` for each value |
+| MCP secrets never reach the agent, nor your files the server | staged by `mcpsecrets-NAME` into a volume owned by the reader's uid (0400); state files hold paths only (ADR 0012) | `TestMCPOverrideMountsSecretsIntoOneContainerOnly`, `TestPrepareWritesMCPStateAndKeepsSecretsOut`; `verify` check 13 searches the agent's processes and `/run/secrets` for each value |
 | Every MCP call is audited | a record per JSON-RPC message before forwarding; refused if the write fails | `TestProxyAuditFailureFailsClosed` |
+| An escape from a server or a kennel container does not land as you | servers run as their own uids (61001, ...), kennel's containers as 65532; root only in the network-less staging step, with CHOWN and DAC_READ_SEARCH | `TestMCPTopology`, `TestCheckMCPUIDsRefusesYourUID`; e2e `TestMCP` |
 
 Not protected: **anything a tool can do.** A tool that runs arbitrary G-code, or SQL, gives the
 agent exactly that, and kennel cannot see inside arguments (it does not audit them, since they can
