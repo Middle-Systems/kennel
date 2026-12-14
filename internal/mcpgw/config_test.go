@@ -172,3 +172,12 @@ func TestRunProxyAndHealthcheck(t *testing.T) {
 		t.Fatalf("audit: %s %v", b, err)
 	}
 }
+
+func TestProxyConfigRefusesUpstreamPortOutOfRange(t *testing.T) {
+	for _, up := range []string{"http://10.0.0.1:99999/mcp", "http://10.0.0.1:0/mcp", "http://10.0.0.1:65536/"} {
+		c := ProxyConfig{Version: Version, Name: "p", Listen: ":8080", Path: "/mcp", Upstream: up}
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "invalid port") {
+			t.Errorf("%s: %v", up, err)
+		}
+	}
+}

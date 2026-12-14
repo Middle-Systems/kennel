@@ -197,3 +197,21 @@ func TestDialAddrsStopsOnContext(t *testing.T) {
 		t.Errorf("err=%v attempts=%d; must stop after the context expires", err, n)
 	}
 }
+
+// A port outside 1-65535 must be refused, never wrapped into another port by the uint16 conversion.
+func TestDialAddrsRefusesOutOfRangePorts(t *testing.T) {
+	called := false
+	dial := func(context.Context, string, string) (net.Conn, error) {
+		called = true
+		return nil, errors.New("dialed")
+	}
+	addrs := []netip.Addr{netip.MustParseAddr("192.0.2.1")}
+	for _, port := range []int{0, -1, 65536, 99999} {
+		if _, _, err := DialAddrs(context.Background(), dial, addrs, port); err == nil || !strings.Contains(err.Error(), "not 1-65535") {
+			t.Errorf("port %d: %v", port, err)
+		}
+	}
+	if called {
+		t.Error("an out-of-range port reached the dialer")
+	}
+}

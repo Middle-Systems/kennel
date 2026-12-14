@@ -108,9 +108,15 @@ func NewDialFunc(allowPrivate bool) DialFunc {
 // DialAddrs connects to the first address that answers. Addresses are IP literals, so no further
 // DNS lookup can happen between the policy check and the connection (no rebinding window).
 func DialAddrs(ctx context.Context, dial DialFunc, addrs []netip.Addr, port int) (net.Conn, netip.Addr, error) {
+	// Checked here, not only by callers: a conversion to uint16 would silently wrap 99999 to 34463
+	// and dial a port nobody declared.
+	if port < 1 || port > 65535 {
+		return nil, netip.Addr{}, fmt.Errorf("refusing to dial port %d: not 1-65535", port)
+	}
+	p := uint16(port) // #nosec G115 -- range checked above
 	var firstErr error
 	for _, a := range addrs {
-		c, err := dial(ctx, "tcp", netip.AddrPortFrom(a, uint16(port)).String()) // #nosec G115 -- port validated 1-65535
+		c, err := dial(ctx, "tcp", netip.AddrPortFrom(a, p).String())
 		if err == nil {
 			return c, a, nil
 		}

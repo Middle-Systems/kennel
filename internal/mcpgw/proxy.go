@@ -152,7 +152,8 @@ func NewProxy(o ProxyOptions) (*Proxy, error) {
 		p.upPort = 443
 	}
 	if ps := u.Port(); ps != "" {
-		p.upPort, _ = strconv.Atoi(ps)
+		n, _ := strconv.ParseUint(ps, 10, 16) // validated 1-65535 by ProxyConfig.Validate
+		p.upPort = int(n)
 	}
 
 	var tlsCfg *tls.Config

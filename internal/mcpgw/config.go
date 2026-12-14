@@ -177,6 +177,9 @@ func (c *ProxyConfig) Validate() error {
 	case u.Scheme == "https" && c.CAFile == "":
 		bad("upstream %q is https, so ca_file is required (the image carries no CA bundle)", c.Upstream)
 	}
+	if u != nil && u.Port() != "" && !validPort(u.Port()) {
+		bad("upstream %q has an invalid port (must be 1-65535)", c.Upstream)
+	}
 	if c.Auth != nil {
 		if !headerRe.MatchString(c.Auth.Header) {
 			bad("auth.header %q is not a valid header name", c.Auth.Header)
