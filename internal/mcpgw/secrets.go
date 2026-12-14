@@ -91,7 +91,7 @@ func StageSecrets(o StageOptions) ([]string, error) {
 	if err := chown(o.To, 0, 0); err != nil {
 		return nil, fmt.Errorf("mcp-secrets: take ownership of %s: %w", o.To, err)
 	}
-	if err := os.Chmod(o.To, 0o700); err != nil {
+	if err := os.Chmod(o.To, 0o700); err != nil { //nolint:gosec // a directory: owner-only, and it needs x to be entered
 		return nil, fmt.Errorf("mcp-secrets: chmod %s: %w", o.To, err)
 	}
 	old, err := os.ReadDir(o.To)
@@ -114,7 +114,7 @@ func StageSecrets(o StageOptions) ([]string, error) {
 		}
 		names = append(names, f.name)
 	}
-	if err := os.Chmod(o.To, 0o500); err != nil {
+	if err := os.Chmod(o.To, 0o500); err != nil { //nolint:gosec // a directory: read-only for its one reader, which needs x to enter it
 		return nil, fmt.Errorf("mcp-secrets: chmod %s: %w", o.To, err)
 	}
 	if err := chown(o.To, o.UID, o.GID); err != nil {

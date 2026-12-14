@@ -61,8 +61,10 @@ func AuditFollow(ctx context.Context, e Env, p *compose.Project, service string,
 	}
 	_ = pr.Close()
 	err := <-done
-	if ctx.Err() != nil {
-		return nil
+	select {
+	case <-ctx.Done():
+		return nil // the user stopped following (Ctrl-C): docker exiting then is expected
+	default:
+		return err
 	}
-	return err
 }

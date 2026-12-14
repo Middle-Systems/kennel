@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"log/slog"
 
 	"github.com/spf13/cobra"
 
@@ -84,7 +85,7 @@ func newMCPSecretsCmd(g *globalFlags) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			lg.Info("mcp-secrets: staged", "files", names, "uid", o.UID, "gid", o.GID)
+			lg.Info("mcp-secrets: staged", slog.Any("files", names), slog.Int("uid", o.UID), slog.Int("gid", o.GID))
 			mcpgw.HoldStaged(cmd.Context())
 			return nil
 		},
