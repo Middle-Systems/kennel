@@ -204,3 +204,22 @@ func stripLineComments(b []byte) []byte {
 	}
 	return []byte(strings.Join(out, "\n"))
 }
+
+// `kennel verify` runs its probes with python3, so every image must install it, whatever the stack
+// (a Go-only project once failed every check with "python3 is not installed").
+func TestEveryImageHasPythonForVerify(t *testing.T) {
+	for _, fx := range goldenFixtures {
+		in, _ := inputsFor(t, fx, nil)
+		d, err := NewData(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, p := range d.AptPackages {
+			found = found || p == "python3"
+		}
+		if !found {
+			t.Errorf("%s: the agent image lacks python3: %v", fx, d.AptPackages)
+		}
+	}
+}

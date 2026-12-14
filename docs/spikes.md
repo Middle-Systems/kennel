@@ -19,6 +19,7 @@ Rancher Desktop** — those columns are explicitly *pending*.
 | S8 | **partial** | Linux, Windows | Windows (Docker Desktop, bind from the Windows filesystem) is 65-300x slower than a volume; Linux shows no consistent difference. macOS and bind-from-WSL-filesystem pending. |
 | S9 | done (Linux/Docker) | **GO, design change** | Single-file bind mounts go stale on atomic replace; mount the policy *directory*. |
 | S10 | done (Linux/Docker) | **GO, with requirements** | Cache volumes need the image to pre-create+chown the dir; Docker leaves root-owned placeholders in the repo unless `prepare` pre-creates them; a tmpfs cleanly hides the gateway state. |
+| S11 | **partial** (Windows/Docker Desktop, WSL2) | **GO** | LAN reach from a bridge only, low-port binds, and a live remote MCP server through kennel's proxy (filter, bypass refusal, token injection, read-only client config) all hold. Pending: Linux Docker Engine, `verify` check 13 live, ADR 0012 live. |
 
 ## S1 — internal network isolation (`spikes/s1_internal_network.sh`, `s1b_host_reachability.sh`)
 
@@ -121,6 +122,39 @@ Added during M2. Linux/Docker only; Docker Desktop's file sharing may differ (S5
   the agent cannot write into it either (the tmpfs is root-owned `0755`). Nothing reaches the host.
 
 ## Pending spikes
+
+- **S11 live, Windows / Docker Desktop (WSL2), 2026-12-14, commit 97a410a with a remote stub server
+  (`test/e2e/fixtures/mcpstub` on the host, `remote:` + `auth:` + `tools: {deny: [gcode]}`):**
+  Claude Code loaded the server from `--mcp-config` (tools `mcp__stub__probe` and `mcp__stub__auth`
+  available; `gcode` hidden by the filter). From inside the agent: a `gcode` call is answered by the
+  proxy with -32602 and not forwarded; `{"name":"gcode","NAME":"probe"}` and a `"METHOD"` twin are
+  refused with 400; other paths and a forged `Host` get 404; `/etc/kennel/mcp` is read-only; the
+  upstream reports the proxy's bearer token (`match`) while the agent never held it; `stub` through
+  the gateway is 403 `default-deny` (the client goes direct because `NO_PROXY` lists it). `/mcp`
+  showed the server connected with no approval prompt, and the proxy's audit log recorded every
+  call, each denial and both bypass attempts. Found on
+  the way: a source-built kennel on Windows reused an older `kennel-gateway:local` that lacked
+  `mcp-proxy`; `kennel up` now warns, and docs/troubleshooting.md has the rebuild. Not yet checked
+  live: ADR 0012 (uids,
+  staging), which is newer than that commit. `verify` failed with "python3 is not installed" on this
+  Go-only project: the probes assumed every image has python3, but only some stacks installed it.
+  Fixed: python3 is now a base package of every agent image.
+- **S11 (MCP servers, ADR 0011), Windows / Docker Desktop (WSL2 backend), Git Bash, 2026-12-14: 4 of
+  4 pass.** A0: the host reaches the LAN target (Moonraker, 192.168.1.245:7125). A1: a container on a
+  normal bridge reaches it (the egress forwarder's position). A2: a container on an internal network
+  does not (the MCP server's position). B1: uid 65532 with every capability dropped listens on port
+  80. Still to do: the same on Linux Docker Engine (`S11_LAN_TARGET=<lan-host>:<port>
+  spikes/s11_mcp_lan.sh`), and Claude Code's side by hand: with an MCP server declared, `kennel run`,
+  then `/mcp` must list the server as connected with no approval prompt, and `kennel logs` must
+  show no gateway record for its name (it went direct, honouring `NO_PROXY`). Then `kennel verify
+  --only mcp-isolation`. Added by ADR 0012, also to run live: `kennel up` with a declared secret on
+  Docker Desktop (the `mcpsecrets-NAME` staging container reads a 0600 file and hands the copy to
+  uid 61001). **The first attempt at ADR 0012 broke this machine:** the gateway, now uid
+  65532, could not write the existing host audit log (uid 1000, 0644) because Docker Desktop on
+  Windows did enforce host ownership, contrary to an untested claim in the code. Audit logs moved
+  into Docker volumes (ADR 0012, correction); confirmed on this machine: a fresh volume from
+  the new image is `65532:65532` (from the old image: `0:0`), and the upgraded sandbox runs; the
+  full `kennel verify` (13 checks, python3 now in the image) passes.
 
 - **S5 on Windows, second run (Docker Desktop 4.92.0, Engine 29.8.0, Git Bash, after the script
   fixes): DNS no-leak yes, publish via gateway yes, read-only nested mounts yes, host reachability

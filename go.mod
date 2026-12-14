@@ -1,6 +1,6 @@
 module github.com/middle-systems/kennel
 
-go 1.26.10
+go 1.26.12
 
 require (
 	github.com/spf13/cobra v1.10.2

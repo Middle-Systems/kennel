@@ -1,85 +1,73 @@
-FROM node:20
+# kennel:generated sha256=9e6d101e8dbf7b24e367285c3478ce703673d51fd908faaeb99f4694d383f11d
+# Agent image for cellwall.
+# Built on the HOST network (not sandboxed). At run time the container is attached only to the
+# internal `sandbox` network, so it reaches the internet only through the gateway.
+# Every base and toolchain image is pinned by digest (they move only when you upgrade kennel and re-run `kennel init`).
+# Edit .kennel/config.yaml and re-run `kennel init`; hand edits to this file are detected and kept.
 
-ARG TZ
-ENV TZ="$TZ"
+ARG UID=1000
+ARG GID=1000
 
-ARG CLAUDE_CODE_VERSION=latest
+FROM node:lts-bookworm-slim@sha256:0e0ff40c39bc087845bfb27465a0df4ea419520094bc35842ff83dd8cbe6f9b6 AS tool-node
 
-# Install basic development tools
-RUN apt-get update && apt-get install -y --no-install-recommends \
-  less \
-  git \
-  procps \
-  sudo \
-  fzf \
-  zsh \
-  man-db \
-  unzip \
-  gnupg2 \
-  gh \
-  dnsutils \
-  aggregate \
-  jq \
-  nano \
-  vim \
-  openjdk-17-jdk \
-  && apt-get clean && rm -rf /var/lib/apt/lists/*
+FROM golang:bookworm@sha256:69a7b9788769bec032d238959b61854e9ae87f57be9029ec04e9885fabf99195 AS tool-go
 
-# Stable JAVA_HOME regardless of architecture
-RUN ln -sfn "$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")" /usr/lib/jvm/current
-ENV JAVA_HOME=/usr/lib/jvm/current
+FROM tool-node AS agent-claude
+WORKDIR /opt/claude
+COPY agent/claude/package.json agent/claude/package-lock.json* ./
+# Claude Code 2.1.286 is installed from an npm lockfile, so every package is checked against
+# a recorded sha512 integrity hash: `npm ci` fails if the registry serves different bytes.
+RUN npm ci --omit=dev --no-audit --no-fund
 
-# Ensure default node user has access to /usr/local/share
-RUN mkdir -p /usr/local/share/npm-global && \
-  chown -R node:node /usr/local/share
+FROM debian:bookworm-slim@sha256:3783cc01769c7b2b1b83a5c5ad96c815348e28ed7da68e2e3687004faa906251 AS agent
+ARG UID
+ARG GID
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8
 
-ARG USERNAME=node
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    rm -f /etc/apt/apt.conf.d/docker-clean \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates \
+      curl \
+      gcc \
+      git \
+      jq \
+      less \
+      libc6-dev \
+      make \
+      procps \
+      python3 \
+      ripgrep \
+      unzip
 
-# Persist bash history.
-RUN SNIPPET="export PROMPT_COMMAND='history -a' && export HISTFILE=/commandhistory/.bash_history" \
-  && mkdir /commandhistory \
-  && touch /commandhistory/.bash_history \
-  && chown -R $USERNAME /commandhistory
+COPY --from=tool-go /usr/local/go /usr/local/go
+ENV GOPATH=/home/dev/go \
+    PATH=/usr/local/go/bin:/home/dev/go/bin:${PATH}
+COPY --from=agent-claude /opt/claude /opt/claude
+RUN ln -s /opt/claude/node_modules/.bin/claude /usr/local/bin/claude \
+ && DISABLE_AUTOUPDATER=1 claude --version
 
-# Set `DEVCONTAINER` environment variable to help with orientation
-ENV DEVCONTAINER=true
+# Non-root user matching the host UID/GID so bind-mounted files keep sane ownership.
+RUN set -eux; \
+    existing="$(getent passwd "${UID}" | cut -d: -f1 || true)"; \
+    if [ -n "${existing}" ] && [ "${existing}" != dev ]; then userdel -r "${existing}" || true; fi; \
+    getent group "${GID}" >/dev/null || groupadd --gid "${GID}" dev; \
+    useradd --uid "${UID}" --gid "${GID}" --create-home --shell /bin/bash dev; \
+    git config --system --add safe.directory /workspace
 
-# Create workspace and config directories and set permissions
-RUN mkdir -p /workspace /home/node/.claude && \
-  chown -R node:node /workspace /home/node/.claude
+# The workspace, every cache directory and the parents of nested ones must exist in the image and be
+# owned by the user: Docker copies that ownership into a fresh named volume, which is otherwise
+# root-owned and unwritable.
+RUN install -d -o "${UID}" -g "${GID}" '/workspace' \
+ && install -d -o "${UID}" -g "${GID}" /home/dev/.cache
 
+COPY --chmod=0755 entrypoint.sh /usr/local/bin/kennel-entrypoint
+
+USER dev
 WORKDIR /workspace
-
-ARG GIT_DELTA_VERSION=0.18.2
-RUN ARCH=$(dpkg --print-architecture) && \
-  wget "https://github.com/dandavison/delta/releases/download/${GIT_DELTA_VERSION}/git-delta_${GIT_DELTA_VERSION}_${ARCH}.deb" && \
-  sudo dpkg -i "git-delta_${GIT_DELTA_VERSION}_${ARCH}.deb" && \
-  rm "git-delta_${GIT_DELTA_VERSION}_${ARCH}.deb"
-
-# Set up non-root user
-USER node
-
-# Install global packages
-ENV NPM_CONFIG_PREFIX=/usr/local/share/npm-global
-ENV PATH=$PATH:/usr/local/share/npm-global/bin
-
-# Set the default shell to zsh rather than sh
-ENV SHELL=/bin/zsh
-
-# Set the default editor and visual
-ENV EDITOR=nano
-ENV VISUAL=nano
-
-# Default powerline10k theme
-ARG ZSH_IN_DOCKER_VERSION=1.2.0
-RUN sh -c "$(wget -O- https://github.com/deluan/zsh-in-docker/releases/download/v${ZSH_IN_DOCKER_VERSION}/zsh-in-docker.sh)" -- \
-  -p git \
-  -p fzf \
-  -a "source /usr/share/doc/fzf/examples/key-bindings.zsh" \
-  -a "source /usr/share/doc/fzf/examples/completion.zsh" \
-  -a "export PROMPT_COMMAND='history -a' && export HISTFILE=/commandhistory/.bash_history" \
-  -x
-
-# Install Claude
-RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}
-USER node
+ENV HOME=/home/dev
+ENTRYPOINT ["/usr/local/bin/kennel-entrypoint"]
+CMD ["sleep", "infinity"]

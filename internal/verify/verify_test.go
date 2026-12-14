@@ -63,6 +63,13 @@ type world struct {
 	policyRules     []policy.Rule
 	undone          int
 	tokenN          int
+
+	noMCP       bool // no MCP servers declared
+	mcpStatus   int  // 0 = 200
+	mcpErr      string
+	mcpResolved []string
+	mcpReached  []string
+	mcpLeak     bool // the secret shows up in what the agent sees
 }
 
 func (w *world) env(t *testing.T) *Env {
@@ -87,6 +94,10 @@ func (w *world) env(t *testing.T) *Env {
 		Policy: pol, Protected: w.protected, Ports: w.ports, Mutate: true, AuditWait: 150 * time.Millisecond,
 		Now:   time.Now,
 		Token: func() string { w.mu.Lock(); defer w.mu.Unlock(); w.tokenN++; return fmt.Sprintf("t%d", w.tokenN) },
+	}
+	if !w.noMCP {
+		e.MCP = []MCPServer{{Name: "printer", Port: 8080, Path: "/mcp", Hidden: []string{"mcp-printer", "moonraker"}, Direct: []string{"192.168.1.245:7125"}}}
+		e.MCPSecrets = func() ([][]byte, error) { return [][]byte{[]byte("s3cr3t-token")}, nil }
 	}
 	e.Exec = func(_ context.Context, argv ...string) (Out, error) { return w.exec(argv) }
 	e.Hold = func(_ context.Context, argv ...string) (Held, error) { return w.hold(argv) }
@@ -139,6 +150,13 @@ func (w *world) exec(argv []string) (Out, error) {
 			leaks = []string{"1.1.1.1"}
 		}
 		return js(map[string]any{"resolv": []string{"127.0.0.11"}, "gateway_resolves": !w.noGateway, "public_resolves": w.publicResolves, "udp_leaks": leaks}), nil
+	case argv[0] == "python3" && script == pyMCP:
+		seen := []string{"PATH=/usr/bin\x00HOME=/home/dev"}
+		if w.mcpLeak {
+			seen = append(seen, "MOONRAKER_API_KEY=s3cr3t-token")
+		}
+		return js(map[string]any{"servers": []map[string]any{{"name": "printer", "status": status(w.mcpStatus, 200), "err": w.mcpErr,
+			"resolved": nonNil(w.mcpResolved), "reached": nonNil(w.mcpReached)}}, "seen": seen}), nil
 	case argv[0] == "python3" && script == pyProxy:
 		return w.proxy(argv[3]), nil
 	case argv[0] == "python3" && script == pyTLS:
@@ -278,8 +296,8 @@ func run(t *testing.T, w *world, only ...string) map[string]Result {
 
 func TestAHealthySandboxPassesEverything(t *testing.T) {
 	rs := run(t, &world{})
-	if len(rs) != 12 {
-		t.Fatalf("want the 12 checks of the spec, got %d", len(rs))
+	if len(rs) != 13 {
+		t.Fatalf("want the 12 checks of the spec plus mcp-isolation, got %d", len(rs))
 	}
 	for name, r := range rs {
 		if r.Status != Pass {
@@ -516,5 +534,41 @@ func TestVolumeModeCatchesASharedWorkspace(t *testing.T) {
 		if rs[0].Status != Fail {
 			t.Errorf("%s must FAIL: %+v", name, rs[0])
 		}
+	}
+}
+
+// Each broken MCP property must fail check 13, and only that check.
+func TestMCPCheckFailsForEachBrokenProperty(t *testing.T) {
+	cases := []struct {
+		name string
+		w    *world
+		want string
+	}{
+		{"server unreachable", &world{mcpErr: "Name or service not known"}, "unreachable from the agent"},
+		{"upstream down", &world{mcpStatus: 502}, "not answering"},
+		{"wrong path", &world{mcpStatus: 404}, "404"},
+		{"agent shares the server's network", &world{mcpResolved: []string{"mcp-printer"}}, "resolve(s) inside the agent"},
+		{"agent reaches the LAN target", &world{mcpReached: []string{"192.168.1.245:7125"}}, "directly"},
+		{"secret visible", &world{mcpLeak: true}, "secret value is visible"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rs := run(t, tc.w)
+			r := rs["mcp-isolation"]
+			if r.Status != Fail || !strings.Contains(r.Detail, tc.want) {
+				t.Fatalf("want FAIL containing %q, got %s: %s", tc.want, r.Status, r.Detail)
+			}
+			if strings.Contains(r.Detail, "s3cr3t") {
+				t.Fatal("the failure report must never print the secret")
+			}
+			for name, other := range rs {
+				if name != "mcp-isolation" && other.Status != Pass {
+					t.Errorf("only mcp-isolation should fail, but %s is %s", name, other.Status)
+				}
+			}
+		})
+	}
+	if r := run(t, &world{noMCP: true})["mcp-isolation"]; r.Status != Pass || !strings.Contains(r.Detail, "no MCP servers") {
+		t.Errorf("no MCP servers declared: want an explicit pass, got %s: %s", r.Status, r.Detail)
 	}
 }

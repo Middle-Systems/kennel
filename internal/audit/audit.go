@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -125,6 +126,9 @@ func (l *Logger) path(n int) string {
 func (l *Logger) openLocked() error {
 	f, err := os.OpenFile(l.path(0), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644) // #nosec G302 -- host user must read the log
 	if err != nil {
+		if errors.Is(err, fs.ErrPermission) {
+			return fmt.Errorf("audit: open log: %w\n  the audit directory is not writable by this container's uid (%d). kennel's containers write to a Docker volume that takes its ownership from the image's /var/log/kennel; a volume first created from an older image is root-owned. Fix: rebuild the image (docs/troubleshooting.md), then `kennel down` and remove the audit volume (`docker volume ls`, `docker volume rm kennel-<project>_audit`) before `kennel up`", err, os.Getuid())
+		}
 		return fmt.Errorf("audit: open log: %w", err)
 	}
 	st, err := f.Stat()
@@ -144,10 +148,17 @@ func (l *Logger) Log(r Record) error {
 		r.TS = l.opts.Now()
 	}
 	r.TS = r.TS.UTC()
+	return l.LogJSON(&r)
+}
+
+// LogJSON writes any JSON-encodable value as one line, with the same rotation, durability and
+// self-healing as Log. Other kennel components (the MCP proxy) use it for their own record
+// shapes; the caller sets the timestamp (see Now).
+func (l *Logger) LogJSON(v any) error {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(&r); err != nil { // Encode appends the newline
+	if err := enc.Encode(v); err != nil { // Encode appends the newline
 		return fmt.Errorf("audit: encode: %w", err)
 	}
 	line := buf.Bytes()
@@ -177,6 +188,9 @@ func (l *Logger) Log(r Record) error {
 	}
 	return nil
 }
+
+// Now returns the logger's clock, so records written with LogJSON share it with Log.
+func (l *Logger) Now() time.Time { return l.opts.Now() }
 
 func (l *Logger) rotateLocked() error {
 	if err := l.f.Sync(); err != nil {

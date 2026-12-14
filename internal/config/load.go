@@ -55,6 +55,25 @@ var (
 		"unprotect": {Kind: strictyaml.ScalarList}, "publish_all_interfaces": {}, "cap_add": {Kind: strictyaml.ScalarList},
 		"audit_fail_open": {}, "unpinned_base_image": {}, "allow_old_engine": {},
 	}}
+	mcpServerSchema = &strictyaml.Schema{Keys: map[string]strictyaml.Field{
+		"name": {}, "image": {}, "port": {}, "path": {}, "env": {Kind: strictyaml.ScalarMap},
+		"egress": {Kind: strictyaml.ObjectList, Sub: &strictyaml.Schema{Keys: map[string]strictyaml.Field{
+			"name": {}, "target": {}, "port": {}, "note": {},
+		}}},
+		"memory": {}, "pids_limit": {}, "user": {}, "remote": {}, "ca_file": {},
+		"auth": {Kind: strictyaml.Object, Sub: &strictyaml.Schema{Keys: map[string]strictyaml.Field{
+			"header": {}, "prefix": {}, "secret": {},
+		}}},
+		"secrets": {Kind: strictyaml.ObjectList, Sub: &strictyaml.Schema{Keys: map[string]strictyaml.Field{
+			"name": {}, "source_file": {}, "path_env": {},
+		}}},
+		"tools": {Kind: strictyaml.Object, Sub: &strictyaml.Schema{Keys: map[string]strictyaml.Field{
+			"allow": {Kind: strictyaml.ScalarList}, "deny": {Kind: strictyaml.ScalarList},
+		}}},
+	}}
+	mcpSchema = &strictyaml.Schema{Keys: map[string]strictyaml.Field{
+		"servers": {Kind: strictyaml.ObjectList, Sub: mcpServerSchema},
+	}}
 	rootSchema = &strictyaml.Schema{Keys: map[string]strictyaml.Field{
 		"version": {}, "project": {}, "stacks": {Kind: strictyaml.ScalarOrList},
 		"agent":           {Kind: strictyaml.Object, Sub: agentSchema},
@@ -66,13 +85,14 @@ var (
 		"protected_paths": {Kind: strictyaml.ScalarList},
 		"secrets":         {Kind: strictyaml.ObjectList, Sub: secretSchema},
 		"git":             {Kind: strictyaml.Object, Sub: gitSchema},
+		"mcp":             {Kind: strictyaml.Object, Sub: mcpSchema},
 		"unsafe":          {Kind: strictyaml.Object, Sub: unsafeSchema},
 	}}
 
 	// Keys a user-global file may not set. Relaxations and credentials must be visible in the
 	// committed project file, where a reviewer sees them; project identity and ports are
 	// per-repository by nature.
-	projectOnlyKeys = []string{"unsafe", "secrets", "project", "ports", "stacks", "devcontainer"}
+	projectOnlyKeys = []string{"unsafe", "secrets", "mcp", "project", "ports", "stacks", "devcontainer"}
 )
 
 // Parse reads one config file and applies it OVER base, returning a new Config (base is not
@@ -117,6 +137,7 @@ func clone(c *Config) (*Config, error) {
 	cp.Agent.AptPackages = append([]string(nil), c.Agent.AptPackages...)
 	cp.Unsafe.Unprotect = append([]string(nil), c.Unsafe.Unprotect...)
 	cp.Unsafe.CapAdd = append([]string(nil), c.Unsafe.CapAdd...)
+	cp.MCP.Servers = cloneMCPServers(c.MCP.Servers)
 	if c.Agent.Env != nil {
 		cp.Agent.Env = make(map[string]string, len(c.Agent.Env))
 		for k, v := range c.Agent.Env {
@@ -192,4 +213,30 @@ func (c *Config) Hash() string {
 	}
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
+}
+
+func cloneMCPServers(in []MCPServer) []MCPServer {
+	if in == nil {
+		return nil
+	}
+	out := make([]MCPServer, len(in))
+	for i, s := range in {
+		s.Egress = append([]MCPEgress(nil), s.Egress...)
+		s.Secrets = append([]MCPSecret(nil), s.Secrets...)
+		s.Tools.Allow = append([]string(nil), s.Tools.Allow...)
+		s.Tools.Deny = append([]string(nil), s.Tools.Deny...)
+		if s.Auth != nil {
+			a := *s.Auth
+			s.Auth = &a
+		}
+		if s.Env != nil {
+			env := make(map[string]string, len(s.Env))
+			for k, v := range s.Env {
+				env[k] = v
+			}
+			s.Env = env
+		}
+		out[i] = s
+	}
+	return out
 }

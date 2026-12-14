@@ -44,7 +44,9 @@ type Config struct {
 	ProtectedPaths []string `yaml:"protected_paths,omitempty" json:"protected_paths"`
 	Secrets        []Secret `yaml:"secrets,omitempty" json:"secrets"`
 	Git            Git      `yaml:"git,omitempty" json:"git"`
-	Unsafe         Unsafe   `yaml:"unsafe,omitempty" json:"unsafe"`
+	// MCP declares MCP servers the agent may use, each in its own containers (ADR 0011).
+	MCP    MCP    `yaml:"mcp,omitempty" json:"mcp"`
+	Unsafe Unsafe `yaml:"unsafe,omitempty" json:"unsafe"`
 }
 
 // Agent configures the coding agent.
@@ -116,6 +118,83 @@ type Secret struct {
 	Name       string `yaml:"name" json:"name"`
 	SourceFile string `yaml:"source_file" json:"source_file"`
 	Env        string `yaml:"env,omitempty" json:"env"`
+}
+
+// MCP declares the MCP servers the agent may use (ADR 0011). The agent reaches each one only
+// through kennel's audit proxy, by name over the sandbox network; it can never reach a server's
+// own network or anything the server may reach.
+type MCP struct {
+	Servers []MCPServer `yaml:"servers,omitempty" json:"servers"`
+}
+
+// MCPServer is one MCP server: either a local image kennel runs (Image) or an endpoint that
+// already runs elsewhere (Remote). Exactly one of the two is set.
+type MCPServer struct {
+	// Name is how the agent reaches the server: http://<name>:<port><path>.
+	Name string `yaml:"name" json:"name"`
+
+	// Local server (mode A).
+	Image string `yaml:"image,omitempty" json:"image"` // pinned by digest
+	Port  int    `yaml:"port,omitempty" json:"port"`   // the port the image listens on
+	// Path is the MCP endpoint path (default /mcp); for a remote server it comes from Remote.
+	Path string `yaml:"path,omitempty" json:"path"`
+	// Env is non-secret environment for the server container.
+	Env map[string]string `yaml:"env,omitempty" json:"env"`
+	// Egress is everything the server may reach; nothing else is reachable. Default: nothing.
+	Egress []MCPEgress `yaml:"egress,omitempty" json:"egress"`
+	// User is "uid" or "uid:gid" for images that need a specific (non-root) uid. Default: a uid
+	// kennel reserves per server (61001, 61002, ...), never root and never yours.
+	User string `yaml:"user,omitempty" json:"user"`
+	// Memory and PidsLimit bound the server container.
+	Memory    string `yaml:"memory,omitempty" json:"memory"`
+	PidsLimit int    `yaml:"pids_limit,omitempty" json:"pids_limit"`
+
+	// Remote server (mode B): a fixed http(s)://host:port/path endpoint.
+	Remote string `yaml:"remote,omitempty" json:"remote"`
+	// CAFile verifies an https remote (host path; required for https: the image has no CA bundle).
+	CAFile string `yaml:"ca_file,omitempty" json:"ca_file"`
+	// Auth adds a header from a secret to every request kennel forwards to a remote server.
+	Auth *MCPAuth `yaml:"auth,omitempty" json:"auth,omitempty"`
+
+	// Secrets are mounted into this server's container (mode A) or into kennel's proxy for Auth
+	// (mode B). Never into the agent.
+	Secrets []MCPSecret `yaml:"secrets,omitempty" json:"secrets"`
+	// Tools restricts what the agent may list and call, enforced by kennel's proxy.
+	Tools MCPTools `yaml:"tools,omitempty" json:"tools"`
+}
+
+// IsRemote reports mode B.
+func (s MCPServer) IsRemote() bool { return s.Remote != "" }
+
+// MCPEgress is one destination a local MCP server may reach. The server connects to
+// <name>:<port>, and kennel's egress forwarder relays that to Target and nowhere else.
+type MCPEgress struct {
+	Name   string `yaml:"name" json:"name"`
+	Target string `yaml:"target" json:"target"`       // host:port
+	Port   int    `yaml:"port,omitempty" json:"port"` // port the server dials; default: Target's
+	Note   string `yaml:"note,omitempty" json:"note"`
+}
+
+// MCPSecret is a credential for one MCP server. For a local server the file is mounted read-only
+// at /run/secrets/<name> in that server's container only; kennel never reads it on the host.
+// PathEnv, if set, names a variable holding that path (for images with FOO_FILE-style settings).
+type MCPSecret struct {
+	Name       string `yaml:"name" json:"name"`
+	SourceFile string `yaml:"source_file" json:"source_file"`
+	PathEnv    string `yaml:"path_env,omitempty" json:"path_env"`
+}
+
+// MCPAuth is a header kennel's proxy adds from a secret: Header: Prefix + <secret file contents>.
+type MCPAuth struct {
+	Header string `yaml:"header" json:"header"`
+	Prefix string `yaml:"prefix,omitempty" json:"prefix"`
+	Secret string `yaml:"secret" json:"secret"` // name of one of the server's secrets
+}
+
+// MCPTools filters tools. An empty allow list means every tool not denied; deny wins.
+type MCPTools struct {
+	Allow []string `yaml:"allow,omitempty" json:"allow"`
+	Deny  []string `yaml:"deny,omitempty" json:"deny"`
 }
 
 // Git sets the identity the agent commits with.

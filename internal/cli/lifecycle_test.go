@@ -27,6 +27,7 @@ case "$*" in
   *" up "*) [ -n "$FAKE_UP_ERR" ] && { echo "$FAKE_UP_ERR" >&2; exit 1; }; exit 0;;
   *" logs "*) echo "gateway-1  | audit: open log: permission denied"; exit 0;;
   *" exec "*) exit ${FAKE_EXIT:-0};;
+  *" cp "*) eval dst=\${$#}; [ -n "$FAKE_AUDIT_DIR" ] || { echo "no container found for service" >&2; exit 1; }; cp "$FAKE_AUDIT_DIR"/* "$dst"; exit 0;;
 esac
 exit 0
 `
@@ -41,7 +42,7 @@ func fakeEngine(t *testing.T) string {
 	log := filepath.Join(dir, "calls.log")
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("FAKE_LOG", log)
-	for _, k := range []string{"FAKE_EXIT", "FAKE_RUNNING", "FAKE_UP_ERR", "FAKE_INFO_FAIL", "FAKE_BUILD_ERR"} {
+	for _, k := range []string{"FAKE_EXIT", "FAKE_RUNNING", "FAKE_UP_ERR", "FAKE_INFO_FAIL", "FAKE_BUILD_ERR", "FAKE_AUDIT_DIR"} {
 		t.Setenv(k, "")
 	}
 	return log
@@ -93,7 +94,7 @@ func TestRunStartsTheSandboxThenExecsThroughTheEntrypointAndPropagatesTheExitCod
 		t.Fatalf("want exit 42, got %v", err)
 	}
 	lines := calls(t, log)
-	up, ex := firstIndex(lines, " up -d --wait"), firstIndex(lines, " exec -T agent")
+	up, ex := firstIndex(lines, " up -d --remove-orphans --wait"), firstIndex(lines, " exec -T agent")
 	if up < 0 || ex < 0 || up > ex {
 		t.Fatalf("up must come before exec:\n%s", strings.Join(lines, "\n"))
 	}
@@ -249,10 +250,9 @@ func TestAllowAndDenyFromTheCommandLine(t *testing.T) {
 func TestLogsDeniedGroupsAndSuggests(t *testing.T) {
 	fakeEngine(t)
 	dir := initialisedProject(t, "go-http")
-	auditDir := filepath.Join(dir, ".kennel", "state", "audit")
-	if err := os.MkdirAll(auditDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	// The log lives in the gateway's volume; the fake engine's `compose cp` copies this directory.
+	auditDir := t.TempDir()
+	t.Setenv("FAKE_AUDIT_DIR", auditDir)
 	now := time.Now()
 	var lines []string
 	add := func(age time.Duration, action, host string, port int, reason string) {
@@ -389,7 +389,7 @@ func TestUpAlwaysBuildsTheAgentImageBeforeStarting(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := calls(t, log)
-	b, u := firstIndex(lines, " build"), firstIndex(lines, " up -d --wait")
+	b, u := firstIndex(lines, " build"), firstIndex(lines, " up -d --remove-orphans --wait")
 	if b < 0 || u < 0 || b > u {
 		t.Fatalf("build must run before up so a stale image is never reused:\n%s", strings.Join(lines, "\n"))
 	}
@@ -417,5 +417,38 @@ func TestAFailedImageBuildShowsItsOutputAndANextStep(t *testing.T) {
 	}
 	if firstIndex(calls(t, log), " up -d") >= 0 {
 		t.Error("nothing should start after a failed build")
+	}
+}
+
+// `kennel logs --mcp NAME` reads that server's proxy log from its container, not the gateway's.
+func TestLogsMCPReadsTheProxyLog(t *testing.T) {
+	log := fakeEngine(t)
+	dir := initialisedProject(t, "go-http")
+	cfg := filepath.Join(dir, ".kennel", "config.yaml")
+	b, _ := os.ReadFile(cfg)
+	if err := os.WriteFile(cfg, append(b, []byte("\nmcp:\n  servers:\n    - {name: stub, remote: \"http://10.0.0.5:8765/mcp\"}\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	auditDir := t.TempDir()
+	t.Setenv("FAKE_AUDIT_DIR", auditDir)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	lines := `{"ts":"` + now + `","event":"mcp","phase":"request","server":"stub","method":"tools/call","tool":"gcode","action":"deny","reason":"tool-blocked"}
+{"ts":"` + now + `","event":"mcp","phase":"request","server":"stub","method":"tools/list","action":"allow"}
+`
+	if err := os.WriteFile(filepath.Join(auditDir, "audit.jsonl"), []byte(lines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := runWith(t, "", "logs", "--project-dir", dir, "--mcp", "stub", "--denied")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "deny   tools/call gcode") || !strings.Contains(out, "(tool-blocked)") || strings.Contains(out, "tools/list") {
+		t.Errorf("--mcp --denied output:\n%s", out)
+	}
+	if firstIndex(calls(t, log), " cp mcpproxy-stub:/var/log/kennel/. ") < 0 {
+		t.Errorf("the proxy's container must be read: %v", calls(t, log))
+	}
+	if _, _, err := runWith(t, "", "logs", "--project-dir", dir, "--mcp", "nope"); err == nil || !strings.Contains(err.Error(), `no MCP server named "nope"`) {
+		t.Errorf("an undeclared server must be refused: %v", err)
 	}
 }

@@ -43,7 +43,7 @@ spike S4). Symlinked protected paths are warned about, not followed.
 
 Policy, audit log and the override live in `.kennel/state/` on the host. The agent sees the
 workspace bind mount, so a tmpfs is mounted over `/workspace/.kennel/state` in the agent only.
-The gateway runs as the invoking user's uid/gid so it can write the audit directory in bind mode.
+The gateway runs as the invoking user's uid/gid so it can write the audit directory in bind mode. *(Superseded by ADR 0012: the gateway now runs as 65532, granted the audit directory with an ACL.)*
 
 ## Caches
 

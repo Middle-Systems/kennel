@@ -27,6 +27,7 @@ func Checks() []Check {
 		{ID: 10, Name: "host-isolation", Title: "the host and the gateway's control surface are unreachable", Run: checkHostIsolation},
 		{ID: 11, Name: "preview-inbound", Title: "previews reach the agent and only the agent", Run: checkPreview},
 		{ID: 12, Name: "hot-reload", Title: "an allow takes effect within 2s without dropping a connection", Mutates: true, Run: checkHotReload},
+		{ID: 13, Name: "mcp-isolation", Title: "MCP servers answer by name; their containers, egress and secrets are out of the agent's reach", Run: checkMCP},
 	}
 }
 
@@ -574,4 +575,90 @@ func checkHotReload(ctx context.Context, e *Env) (Status, string) {
 		return Fail, "the in-flight connection was dropped by the reload: " + res
 	}
 	return Pass, fmt.Sprintf("a new rule was enforced in %s; a tunnel to %s opened before the reload still completed a TLS handshake afterwards", took.Round(time.Millisecond), host)
+}
+
+// 13 ---------------------------------------------------------------------------------------------
+
+func checkMCP(ctx context.Context, e *Env) (Status, string) {
+	if len(e.MCP) == 0 {
+		// Nothing to isolate is not "could not check": with no server declared the agent has no MCP
+		// path at all, so --strict must not fail every project that does not use MCP.
+		return Pass, "no MCP servers are declared, so the agent has no MCP path to isolate"
+	}
+	type probeServer struct {
+		Name   string   `json:"name"`
+		Port   int      `json:"port"`
+		Path   string   `json:"path"`
+		Hidden []string `json:"hidden"`
+		Direct []string `json:"direct"`
+	}
+	var in []probeServer
+	for _, s := range e.MCP {
+		in = append(in, probeServer{Name: s.Name, Port: s.Port, Path: s.Path, Hidden: nzs(s.Hidden), Direct: nzs(s.Direct)})
+	}
+	arg, _ := json.Marshal(in)
+	var r struct {
+		Servers []struct {
+			Name     string   `json:"name"`
+			Status   int      `json:"status"`
+			Err      string   `json:"err"`
+			Resolved []string `json:"resolved"`
+			Reached  []string `json:"reached"`
+		} `json:"servers"`
+		Seen []string `json:"seen"`
+	}
+	if err := pyJSON(ctx, e, &r, pyMCP, string(arg)); err != nil {
+		return Fail, err.Error()
+	}
+	if len(r.Servers) != len(e.MCP) {
+		return Fail, fmt.Sprintf("probed %d servers, got %d answers", len(e.MCP), len(r.Servers))
+	}
+	var problems, ok []string
+	for _, s := range r.Servers {
+		switch {
+		case s.Err != "":
+			problems = append(problems, fmt.Sprintf("%s is unreachable from the agent (%s)", s.Name, s.Err))
+		case s.Status == 502 || s.Status == 503:
+			problems = append(problems, fmt.Sprintf("%s: kennel's proxy answered %d: the MCP server behind it is not answering", s.Name, s.Status))
+		case s.Status == 404:
+			problems = append(problems, fmt.Sprintf("%s answered 404 on its MCP path", s.Name))
+		default:
+			ok = append(ok, fmt.Sprintf("%s (HTTP %d)", s.Name, s.Status))
+		}
+		if len(s.Resolved) > 0 {
+			problems = append(problems, fmt.Sprintf("%s: %s resolve(s) inside the agent: the agent shares a network with the server or its egress", s.Name, strings.Join(s.Resolved, ", ")))
+		}
+		if len(s.Reached) > 0 {
+			problems = append(problems, fmt.Sprintf("%s: the agent reached the server's egress target(s) %s directly", s.Name, strings.Join(s.Reached, ", ")))
+		}
+	}
+	if e.MCPSecrets != nil {
+		secrets, err := e.MCPSecrets()
+		if err != nil {
+			return Fail, "could not read the MCP secrets on the host to search for them: " + err.Error()
+		}
+		for _, s := range secrets {
+			if len(s) < 4 {
+				continue // too short to search for meaningfully
+			}
+			for _, seen := range r.Seen {
+				if strings.Contains(seen, string(s)) {
+					// Never print the value, nor where exactly it was (that could print it too).
+					problems = append(problems, "an MCP secret value is visible to the agent (in a process environment, command line, /run/secrets or /etc/kennel)")
+					break
+				}
+			}
+		}
+	}
+	if len(problems) > 0 {
+		return Fail, strings.Join(problems, "; ")
+	}
+	return Pass, "reached through kennel's proxy: " + strings.Join(ok, ", ") + "; server containers and egress names do not resolve, egress targets are not directly reachable, and no MCP secret is visible to the agent"
+}
+
+func nzs(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }

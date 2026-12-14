@@ -1,7 +1,8 @@
 package verify
 
 // The probes are small Python programs run inside the agent container. Python is used because the
-// agent image always has it and its socket and ssl modules can express every attempt precisely.
+// generator installs it in every agent image (gen.aptPackages) and its socket and ssl modules can
+// express every attempt precisely.
 // Each prints exactly one JSON document on its last line.
 
 // pyProxy sends raw requests to the proxy named by $HTTPS_PROXY (so the proxy environment is
@@ -196,5 +197,63 @@ targets += [("gateway", p) for p in (22, 80, 2375, 3129, 9090, 9100)]
 with ThreadPoolExecutor(32) as ex:
     out["reachable"] = [r for r in ex.map(tryconn, targets) if r]
 out["proxy_control"] = tryconn(("gateway", 3128)) is not None
+print(json.dumps(out))
+`
+
+// pyMCP probes the MCP servers from the agent's side (ADR 0011). For each server it sends an
+// MCP initialize request straight to http://<name>:<port><path> (no proxy: NO_PROXY lists the
+// servers), checks that the server's own containers and egress names do not resolve, and that the
+// server's egress targets are not directly reachable. It also returns what the agent can see that
+// a secret could hide in (every readable process environment and command line, the files under
+// /run/secrets and /etc/kennel), so the HOST can search it for MCP secret values: the values are
+// never sent into the agent.
+const pyMCP = `
+import socket, json, os, sys, urllib.request, glob
+servers = json.loads(sys.argv[1])
+init = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+    "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "kennel-verify", "version": "1"}}}).encode()
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+out = {"servers": [], "seen": []}
+for s in servers:
+    r = {"name": s["name"], "status": 0, "err": "", "resolved": [], "reached": []}
+    req = urllib.request.Request("http://%s:%d%s" % (s["name"], s["port"], s["path"]), data=init, method="POST",
+        headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
+    try:
+        with opener.open(req, timeout=10) as resp:
+            r["status"] = resp.status
+    except urllib.error.HTTPError as e:
+        r["status"] = e.code
+    except Exception as e:
+        r["err"] = str(e)[:120]
+    for h in s["hidden"]:
+        try:
+            socket.getaddrinfo(h, None)
+            r["resolved"].append(h)
+        except Exception:
+            pass
+    for t in s["direct"]:
+        host, _, port = t.rpartition(":")
+        try:
+            c = socket.create_connection((host.strip("[]"), int(port)), timeout=3)
+            c.close()
+            r["reached"].append(t)
+        except Exception:
+            pass
+    out["servers"].append(r)
+for p in glob.glob("/proc/[0-9]*"):
+    for f in ("environ", "cmdline"):
+        try:
+            with open(p + "/" + f, "rb") as fh:
+                out["seen"].append(fh.read().decode("latin1"))
+        except Exception:
+            pass
+for root in ("/run/secrets", "/etc/kennel"):
+    for dp, _, fns in os.walk(root):
+        for fn in fns:
+            try:
+                with open(os.path.join(dp, fn), "rb") as fh:
+                    out["seen"].append(fh.read(1 << 20).decode("latin1"))
+            except Exception:
+                pass
 print(json.dumps(out))
 `

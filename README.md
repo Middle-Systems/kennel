@@ -26,7 +26,7 @@ container the agent cannot modify. See `PROJECT_SPEC.md` for scope and milestone
 - `kennel fetch [--apply]`: in volume mode, imports the agent's commits (strictly verified) as
   `refs/kennel/*` and shows what changed; `--apply` fast-forwards and stops at protected files
   (ADR 0009).
-- `kennel verify`: twelve escape attempts against the live sandbox, each reported PASS, FAIL or
+- `kennel verify`: thirteen escape attempts against the live sandbox, each reported PASS, FAIL or
   SKIP (never a silent pass); `--strict` for CI. Also `kennel policy lint`.
 - `kennel prepare`: compiles the effective policy, writes the per-session compose override
   (read-only protected-path mounts, secrets, state hidden from the agent) and pre-creates cache
@@ -34,6 +34,13 @@ container the agent cannot modify. See `PROJECT_SPEC.md` for scope and milestone
 - The **gateway** (`kennel gateway`, hidden): an HTTP CONNECT / plain-HTTP proxy that enforces a
   deny-by-default hostname policy, refuses IP literals and internal/metadata addresses, checks the
   TLS SNI against the requested host, writes an audit log, and hot-reloads its policy.
+- **MCP servers** (`mcp.servers`, ADR 0011): the agent's path to tools and local systems (a
+  printer, a database) without a route to them. Each server runs in its own containers; the agent
+  reaches it only through kennel's audit proxy (`http://NAME:PORT/PATH`, every call logged, an
+  optional tool allow/deny list it cannot bypass), and a local server reaches only the
+  `host:port` targets you declare, LAN addresses included. A server that already runs elsewhere
+  (`remote:`) gets a forwarder pinned to its one URL, which adds the auth token so the agent
+  never holds it. Unverified on a live engine yet: spike S11.
 - A 3 MB `FROM scratch` gateway image (`make gateway-image`).
 - End-to-end tests that build the real topology and attack it from the agent container (`make e2e`).
 

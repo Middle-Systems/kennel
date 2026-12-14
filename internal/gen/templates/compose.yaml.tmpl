@@ -5,8 +5,18 @@
 # The agent has no route out: it is attached only to the `sandbox` network, and the only thing on
 # that network is the gateway, which enforces the policy and runs in a separate container the agent
 # cannot modify. Edit .kennel/config.yaml and re-run `kennel init` to change this file.
+{{- if .MCP}}
 #
-# The per-session parts (policy, audit log, protected-path mounts, secrets) live in
+# MCP servers (mcp.servers in .kennel/config.yaml) add, per server:
+#
+#   agent --sandbox--> mcpproxy-NAME --mcp-NAME (internal)--> mcp-NAME --> mcpegress-NAME --egress--> declared targets
+#   agent --sandbox--> mcpproxy-NAME --egress--> the one declared remote endpoint             (remote servers)
+#
+# The agent is never on an mcp-NAME network: kennel's proxy (audit, tool filter) is its only way in,
+# and the egress forwarder (fixed targets only) is the server's only way out.
+{{- end}}
+#
+# The per-session parts (policy, protected-path mounts, secrets) live in
 # {{.StateRel}}/compose.override.yaml, written by `kennel prepare`. Always pass both files.
 name: kennel-{{.Project}}
 
@@ -18,9 +28,31 @@ networks:
     driver_opts:
       com.docker.network.bridge.gateway_mode_ipv4: isolated
   egress: {}
+{{- range .MCP}}
+{{- if not .Remote}}
+  {{.Network}}:
+    # {{.Name}}'s own network: its MCP server, kennel's proxy in front of it and its egress
+    # forwarder. Internal and host-isolated like `sandbox`; the agent is not on it.
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+{{- end}}
+{{- end}}
 
 volumes:
   agent-home: {}
+  audit: {}
+{{- range .MCP}}
+  audit-{{.ProxyService}}: {}
+{{- if .Forwards}}
+  audit-{{.EgressService}}: {}
+{{- end}}
+{{- end}}
+{{- range .MCP}}
+{{- if .Staged}}
+  {{.SecretsVolume}}: {}
+{{- end}}
+{{- end}}
 {{- if eq .Cfg.Workspace.Mode "volume"}}
   workspace: {}
 {{- end}}
@@ -68,7 +100,8 @@ services:
 {{- end}}
 {{- end}}
 {{- end}}
-    user: "${KENNEL_UID:-1000}:${KENNEL_GID:-1000}"
+    # kennel's own uid (65532), not yours, so an escape from the gateway does not land as you.
+    user: {{.KennelUser | q}}
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -84,11 +117,12 @@ services:
         read_only: true
         bind:
           create_host_path: false
-      - type: bind
-        source: {{.StateEnv}}/audit
+      # The audit log lives in a Docker volume, not on your disk: the image ships /var/log/kennel
+      # owned by 65532 and Docker copies that ownership into the new volume, so it is writable on
+      # every host OS without touching file permissions there. `kennel logs` reads it (ADR 0012).
+      - type: volume
+        source: audit
         target: /var/log/kennel
-        bind:
-          create_host_path: false
 
   agent:
     build:
@@ -102,6 +136,10 @@ services:
     depends_on:
       gateway:
         condition: service_healthy
+{{- range .MCP}}
+      {{.ProxyService}}:
+        condition: service_healthy
+{{- end}}
     init: true
     working_dir: /workspace
     stdin_open: true
@@ -149,4 +187,179 @@ services:
       - type: volume
         source: {{.Volume}}
         target: /workspace/{{.Path}}
+{{- end}}
+{{- range $m := .MCP}}
+
+  # ---- MCP server "{{$m.Name}}" (kennel docs: decisions/0011) ----
+  # The agent reaches it only as {{$m.URL}}, through kennel's audit proxy.
+  {{$m.ProxyService}}:
+    image: ${KENNEL_GATEWAY_IMAGE:-kennel-gateway:local}
+    entrypoint: ["/kennel", "mcp-proxy"]
+    command: ["--config", "/etc/kennel/mcp/proxy.json", "--audit-dir", "/var/log/kennel", "--audit-max-size-mb", "{{$.Cfg.Gateway.AuditMaxSizeMB}}", "--audit-max-files", "{{$.Cfg.Gateway.AuditMaxFiles}}"]
+    healthcheck:
+      test: ["CMD", "/kennel", "mcp-proxy", "healthcheck"]
+      interval: 2s
+      timeout: 3s
+      start_period: 3s
+      retries: 3
+    networks:
+      sandbox:
+        aliases: [{{$m.Name}}]
+{{- if $m.Remote}}
+      # Remote server: the proxy dials exactly one declared endpoint, nothing a request carries.
+      egress: {}
+{{- else}}
+      {{$m.Network}}: {}
+{{- end}}
+{{- if or (not $m.Remote) $m.Staged}}
+    depends_on:
+{{- if not $m.Remote}}
+      {{$m.ServerService}}:
+        condition: service_started
+{{- else}}
+      {{$m.SecretsService}}:
+        condition: service_healthy
+{{- end}}
+{{- end}}
+    user: {{$.KennelUser | q}}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: {{$.Cfg.Gateway.Memory}}
+    pids_limit: {{$.Cfg.Gateway.PidsLimit}}
+    restart: unless-stopped
+    volumes:
+      - type: bind
+        source: {{$.StateEnv}}/mcp/{{$m.Name}}
+        target: /etc/kennel/mcp
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: volume
+        source: audit-{{$m.ProxyService}}
+        target: /var/log/kennel
+{{- if and $m.Remote $m.Staged}}
+      # The auth secret and CA file, staged for this proxy's uid by {{$m.SecretsService}}.
+      - type: volume
+        source: {{$m.SecretsVolume}}
+        target: /run/secrets
+        read_only: true
+        volume:
+          nocopy: true
+{{- end}}
+{{- if not $m.Remote}}
+
+  {{$m.ServerService}}:
+    image: {{$m.Image | q}}
+    # Only on its own network: it can talk to kennel's proxy and egress forwarder, nothing else.
+    networks: [{{$m.Network}}]
+{{- if or $m.Forwards $m.Staged}}
+    depends_on:
+{{- if $m.Forwards}}
+      {{$m.EgressService}}:
+        condition: service_healthy
+{{- end}}
+{{- if $m.Staged}}
+      {{$m.SecretsService}}:
+        condition: service_healthy
+{{- end}}
+{{- end}}
+    # A uid of its own: never root, never yours, never another server's or kennel's (ADR 0011).
+    user: "{{$m.UID}}:{{$m.GID}}"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=256m,mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: {{$m.Memory}}
+    pids_limit: {{$m.Pids}}
+    restart: unless-stopped
+{{- if $m.Env}}
+    environment:
+{{- range $m.Env}}
+      {{.Key}}: {{.Value | q}}
+{{- end}}
+{{- end}}
+{{- if $m.Staged}}
+    volumes:
+      # Copies of the declared secrets, owned by this server's uid (0400), staged by
+      # {{$m.SecretsService}}. Your secret files themselves are never mounted here.
+      - type: volume
+        source: {{$m.SecretsVolume}}
+        target: /run/secrets
+        read_only: true
+        volume:
+          nocopy: true
+{{- end}}
+{{- if $m.Forwards}}
+
+  {{$m.EgressService}}:
+    image: ${KENNEL_GATEWAY_IMAGE:-kennel-gateway:local}
+    entrypoint: ["/kennel", "mcp-egress"]
+    command: ["--config", "/etc/kennel/mcp/egress.json", "--audit-dir", "/var/log/kennel", "--audit-max-size-mb", "{{$.Cfg.Gateway.AuditMaxSizeMB}}", "--audit-max-files", "{{$.Cfg.Gateway.AuditMaxFiles}}"]
+    healthcheck:
+      test: ["CMD", "/kennel", "mcp-egress", "healthcheck"]
+      interval: 2s
+      timeout: 3s
+      start_period: 3s
+      retries: 3
+    networks:
+      {{$m.Network}}:
+        # The names {{$m.Name}} dials. Each port relays to one fixed target:
+{{- range $m.Forwards}}
+        #   {{.Name}}:{{.Listen}} -> {{.Target}}
+{{- end}}
+        aliases: [{{range $i, $f := $m.Forwards}}{{if $i}}, {{end}}{{$f.Name}}{{end}}]
+      egress: {}
+    user: {{$.KennelUser | q}}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: {{$.Cfg.Gateway.Memory}}
+    pids_limit: {{$.Cfg.Gateway.PidsLimit}}
+    restart: unless-stopped
+    volumes:
+      - type: bind
+        source: {{$.StateEnv}}/mcp/{{$m.Name}}
+        target: /etc/kennel/mcp
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: volume
+        source: audit-{{$m.EgressService}}
+        target: /var/log/kennel
+{{- end}}
+{{- end}}
+{{- if $m.Staged}}
+
+  # Copies {{$m.Name}}'s secrets into {{$m.SecretsVolume}}, owned by {{$m.StageUID}}:{{$m.StageGID}} with mode 0400, then
+  # idles. Root with exactly CHOWN (hand the copies over) and DAC_READ_SEARCH (read your 0600
+  # files); no network, read-only root, kennel's own binary only (ADR 0011).
+  {{$m.SecretsService}}:
+    image: ${KENNEL_GATEWAY_IMAGE:-kennel-gateway:local}
+    entrypoint: ["/kennel", "mcp-secrets"]
+    command: ["--from", "/in", "--to", "/out", "--uid", "{{$m.StageUID}}", "--gid", "{{$m.StageGID}}"]
+    healthcheck:
+      test: ["CMD", "/kennel", "mcp-secrets", "healthcheck", "--to", "/out", "--uid", "{{$m.StageUID}}", "--gid", "{{$m.StageGID}}"]
+      interval: 2s
+      timeout: 3s
+      start_period: 3s
+      retries: 3
+    network_mode: none
+    user: "0:0"
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_READ_SEARCH]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 32m
+    pids_limit: 16
+    restart: unless-stopped
+    volumes:
+      # Your secret files are bind-mounted under /in by .kennel/state/compose.override.yaml.
+      - type: volume
+        source: {{$m.SecretsVolume}}
+        target: /out
+        volume:
+          nocopy: true
+{{- end}}
 {{- end}}

@@ -66,6 +66,9 @@ type Data struct {
 	Env         []KV // agent environment, sorted by key
 	ImageName   string
 
+	// MCP servers, sorted by name.
+	MCP []MCPView
+
 	Secrets    []config.Secret
 	SecretsEnv string // "name:ENVVAR;name2:" for the entrypoint
 
@@ -134,6 +137,7 @@ func NewData(in Inputs) (*Data, error) {
 	d.Secrets = append([]config.Secret(nil), c.Secrets...)
 	sort.Slice(d.Secrets, func(i, j int) bool { return d.Secrets[i].Name < d.Secrets[j].Name })
 	d.SecretsEnv = secretsEnv(d.Secrets)
+	d.MCP = mcpViews(c)
 	d.Env = agentEnv(d)
 	d.Hints = in.Plan.BindHints
 	return d, nil
@@ -151,6 +155,26 @@ func canonicalStacks(items []string) []string {
 		}
 	}
 	return out
+}
+
+// WorkspaceDirs lists /workspace and every directory the image must pre-create under it, parents
+// first: each cache mount point and each of its ancestors. `install -d -o` only chowns the last
+// path component, so a nested cache such as "app/build" would otherwise leave "app" root-owned in
+// the image, and from there in the workspace volume, where the agent could not create files in it.
+func (d *Data) WorkspaceDirs() []string {
+	seen := map[string]bool{"/workspace": true}
+	dirs := []string{"/workspace"}
+	for _, c := range d.Caches {
+		parts := strings.Split(c.Path, "/")
+		for i := range parts {
+			dir := "/workspace/" + strings.Join(parts[:i+1], "/")
+			if !seen[dir] {
+				seen[dir] = true
+				dirs = append(dirs, dir)
+			}
+		}
+	}
+	return dirs
 }
 
 // cacheVolumes names a volume per directory, deterministically and without collisions.
@@ -195,7 +219,9 @@ func aptPackages(d *Data, r *detect.Result) []string {
 			set[x] = true
 		}
 	}
-	add("ca-certificates", "curl", "git", "jq", "less", "make", "procps", "ripgrep", "unzip")
+	// python3: `kennel verify` runs its probes with it (socket, ssl, urllib), so every image needs it,
+	// not only those whose stack happens to pull it in.
+	add("ca-certificates", "curl", "git", "jq", "less", "make", "procps", "python3", "ripgrep", "unzip")
 	for _, s := range d.Stacks {
 		switch s {
 		case "node":
@@ -247,8 +273,14 @@ func agentEnv(d *Data) []KV {
 	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
 		env[k] = proxy
 	}
+	noProxy := "gateway,localhost,127.0.0.1"
+	for _, m := range d.MCP {
+		// MCP servers are reached directly over the sandbox network; through the gateway they
+		// would be refused (single-label names are never allowlisted).
+		noProxy += "," + m.Name
+	}
 	for _, k := range []string{"NO_PROXY", "no_proxy"} {
-		env[k] = "gateway,localhost,127.0.0.1"
+		env[k] = noProxy
 	}
 	env["LANG"] = "C.UTF-8"
 
@@ -303,4 +335,100 @@ func agentEnv(d *Data) []KV {
 		out = append(out, KV{k, env[k]})
 	}
 	return out
+}
+
+// MCPForward is one egress entry of a local MCP server.
+type MCPForward struct {
+	Name   string // alias the server dials
+	Listen int
+	Target string
+}
+
+// MCPView is one MCP server as the templates see it (ADR 0011). Service names are prefixed by
+// role so no server name can collide with another server's containers.
+type MCPView struct {
+	Name     string
+	Remote   bool
+	Image    string
+	Port     int    // the port the proxy listens on (what the agent dials)
+	URL      string // what the agent's MCP client uses
+	Env      []KV
+	Forwards []MCPForward
+	Memory   string
+	Pids     int
+	// UID and GID the server container runs as (local servers): never root, never yours.
+	UID, GID int
+	// Staged: the server has secrets or a CA file, which mcpsecrets-NAME copies into a volume owned
+	// by StageUID:StageGID (the server for a local server, kennel's proxy for a remote one).
+	Staged             bool
+	StageUID, StageGID int
+}
+
+// SecretsService stages the server's secrets; SecretsVolume holds them.
+func (m MCPView) SecretsService() string { return "mcpsecrets-" + m.Name }
+
+// SecretsVolume is mounted read-only at /run/secrets by the reader.
+func (m MCPView) SecretsVolume() string { return "mcpsecrets-" + m.Name }
+
+// ServerService, ProxyService, EgressService and Network name the server's compose objects.
+func (m MCPView) ServerService() string { return "mcp-" + m.Name }
+
+// ProxyService is the agent-facing audit proxy.
+func (m MCPView) ProxyService() string { return "mcpproxy-" + m.Name }
+
+// EgressService is the server's fixed-target forwarder.
+func (m MCPView) EgressService() string { return "mcpegress-" + m.Name }
+
+// Network is the server's own internal network.
+func (m MCPView) Network() string { return "mcp-" + m.Name }
+
+func mcpViews(c *config.Config) []MCPView {
+	ids := c.MCPServerIDs()
+	var out []MCPView
+	for _, s := range c.MCP.Servers {
+		v := MCPView{Name: s.Name, Remote: s.IsRemote(), Image: s.Image, Port: s.ProxyPort(), URL: s.URL(), Memory: s.EffectiveMemory(), Pids: s.EffectivePids()}
+		v.Staged = len(s.Secrets) > 0 || s.CAFile != ""
+		v.StageUID, v.StageGID = config.KennelUID, config.KennelUID
+		if id, ok := ids[s.Name]; ok {
+			v.UID, v.GID = id[0], id[1]
+			v.StageUID, v.StageGID = id[0], id[1]
+		}
+		if !v.Remote {
+			// An arbitrary uid on a read-only root has no writable home; /tmp is a tmpfs.
+			env := map[string]string{"HOME": "/tmp"}
+			for k, val := range s.Env {
+				env[k] = val
+			}
+			for _, sec := range s.Secrets {
+				if sec.PathEnv != "" {
+					env[sec.PathEnv] = "/run/secrets/" + sec.Name
+				}
+			}
+			v.Env = sortedKV(env)
+			for _, e := range s.Egress {
+				v.Forwards = append(v.Forwards, MCPForward{Name: e.Name, Listen: e.ListenPort(), Target: e.Target})
+			}
+		}
+		out = append(out, v)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+func sortedKV(m map[string]string) []KV {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]KV, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, KV{k, m[k]})
+	}
+	return out
+}
+
+// KennelUser is the compose `user:` of kennel's own containers (gateway, MCP proxies, forwarders).
+func (d *Data) KennelUser() string {
+	return fmt.Sprintf("%d:%d", config.KennelUID, config.KennelUID)
 }

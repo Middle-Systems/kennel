@@ -40,17 +40,19 @@ func newPrepareCmd(g *globalFlags) *cobra.Command {
 }
 
 type prepareReport struct {
-	Project     string   `json:"project"`
-	PolicyHash  string   `json:"policy_hash"`
-	Rules       int      `json:"rules"`
-	Presets     []string `json:"presets"`
-	Mounted     []string `json:"protected_mounted"`
-	Missing     []string `json:"protected_missing"`
-	Symlinked   []string `json:"protected_symlinked,omitempty"`
-	Appeared    []string `json:"protected_appeared,omitempty"`
-	Written     []string `json:"written"`
-	Relaxations []string `json:"relaxations"`
-	Warnings    []string `json:"warnings"`
+	Project     string              `json:"project"`
+	PolicyHash  string              `json:"policy_hash"`
+	Rules       int                 `json:"rules"`
+	Presets     []string            `json:"presets"`
+	Mounted     []string            `json:"protected_mounted"`
+	Missing     []string            `json:"protected_missing"`
+	Symlinked   []string            `json:"protected_symlinked,omitempty"`
+	Appeared    []string            `json:"protected_appeared,omitempty"`
+	Written     []string            `json:"written"`
+	Relaxations []string            `json:"relaxations"`
+	Warnings    []string            `json:"warnings"`
+	MCP         []prepare.MCPServer `json:"mcp_servers"`
+	Notes       []string            `json:"notes,omitempty"`
 }
 
 func prepareJSON(r *prepare.Result) prepareReport {
@@ -64,6 +66,7 @@ func prepareJSON(r *prepare.Result) prepareReport {
 		Project: r.Config.Project, PolicyHash: r.Policy.Hash, Rules: len(r.Policy.Policy.Rules), Presets: nz(r.Presets),
 		Mounted: nz(r.Protected.Mounted), Missing: nz(r.Protected.Missing), Symlinked: r.Protected.Symlinked,
 		Appeared: r.Appeared, Written: nz(r.Written), Relaxations: nz(r.Relaxations), Warnings: nz(r.Warnings),
+		MCP: mcpOrEmpty(r.MCP), Notes: r.Notes,
 	}
 }
 
@@ -86,6 +89,10 @@ func printPrepare(w io.Writer, r *prepare.Result) {
 	if len(r.Protected.Missing) > 0 {
 		writef(w, "protected but not present (not created; if the agent creates one, prepare reports it): %s\n", strings.Join(r.Protected.Missing, ", "))
 	}
+	printMCP(w, r.MCP)
+	for _, n := range r.Notes {
+		writef(w, "note: %s\n", n)
+	}
 	if len(r.Relaxations) > 0 {
 		writef(w, "\nRELAXATIONS (each weakens the sandbox):\n")
 		for _, x := range r.Relaxations {
@@ -100,4 +107,43 @@ func printPrepare(w io.Writer, r *prepare.Result) {
 			writef(w, "  ! %s\n", x)
 		}
 	}
+}
+
+// printMCP lists each MCP server the way the policy is listed: what the agent dials and everything
+// the server itself can reach (ADR 0011).
+func printMCP(w io.Writer, servers []prepare.MCPServer) {
+	if len(servers) == 0 {
+		return
+	}
+	writef(w, "\nMCP servers (the agent reaches each only through kennel's audit proxy):\n")
+	for _, s := range servers {
+		writef(w, "  %s  %s\n", s.Name, s.URL)
+		if s.Mode == "remote" {
+			writef(w, "      remote: kennel's proxy dials only %s\n", s.Remote)
+		} else {
+			writef(w, "      image:  %s\n", s.Image)
+			if len(s.Reach) == 0 {
+				writef(w, "      reach:  nothing (no egress declared)\n")
+			}
+			for i, line := range s.Reach {
+				label := "      reach:  "
+				if i > 0 {
+					label = "              "
+				}
+				writef(w, "%s%s\n", label, line)
+			}
+		}
+		if s.Auth != "" {
+			writef(w, "      auth:   %s (added by kennel's proxy; the agent never holds it)\n", s.Auth)
+		}
+		writef(w, "      tools:  %s\n", s.Tools)
+	}
+	writef(w, "  MCP changes take effect when the containers and the agent restart (`kennel up`, then `kennel run`).\n")
+}
+
+func mcpOrEmpty(s []prepare.MCPServer) []prepare.MCPServer {
+	if s == nil {
+		return []prepare.MCPServer{}
+	}
+	return s
 }

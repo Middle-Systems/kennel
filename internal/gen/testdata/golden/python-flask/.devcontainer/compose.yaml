@@ -1,4 +1,4 @@
-# kennel:generated sha256=ae40525eb9c7d17ca78028ac3bd45f2b152c0c91f7d3dfb0c44841f4dd72d0cf
+# kennel:generated sha256=32f0dd7a71d075b4dc1b35e594f14193867afc709f41390bb35a1cf4fb5f15d9
 # Sandbox topology for python-flask (kennel docs: architecture.md).
 #
 #   agent   --sandbox (internal, host-isolated)-->  gateway  --egress-->  internet
@@ -7,7 +7,7 @@
 # that network is the gateway, which enforces the policy and runs in a separate container the agent
 # cannot modify. Edit .kennel/config.yaml and re-run `kennel init` to change this file.
 #
-# The per-session parts (policy, audit log, protected-path mounts, secrets) live in
+# The per-session parts (policy, protected-path mounts, secrets) live in
 # .kennel/state/compose.override.yaml, written by `kennel prepare`. Always pass both files.
 name: kennel-python-flask
 
@@ -22,6 +22,7 @@ networks:
 
 volumes:
   agent-home: {}
+  audit: {}
   cache-mypy_cache: {}
   cache-pytest_cache: {}
   cache-ruff_cache: {}
@@ -52,7 +53,8 @@ services:
         published: "5000"
         protocol: tcp
         host_ip: 127.0.0.1
-    user: "${KENNEL_UID:-1000}:${KENNEL_GID:-1000}"
+    # kennel's own uid (65532), not yours, so an escape from the gateway does not land as you.
+    user: "65532:65532"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -68,11 +70,12 @@ services:
         read_only: true
         bind:
           create_host_path: false
-      - type: bind
-        source: ${KENNEL_STATE:-../.kennel/state}/audit
+      # The audit log lives in a Docker volume, not on your disk: the image ships /var/log/kennel
+      # owned by 65532 and Docker copies that ownership into the new volume, so it is writable on
+      # every host OS without touching file permissions there. `kennel logs` reads it (ADR 0012).
+      - type: volume
+        source: audit
         target: /var/log/kennel
-        bind:
-          create_host_path: false
 
   agent:
     build:
