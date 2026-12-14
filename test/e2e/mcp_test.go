@@ -191,14 +191,14 @@ func TestMCP(t *testing.T) {
 		}
 	})
 	t.Run("04 the server reads its staged secret; the copy is its own, 0400, and it cannot read anyone else's", func(t *testing.T) {
-		if out := callTool("printer", "readable", `{"path":"/run/secrets/moonraker_api_key"}`); !strings.Contains(out, "readable") {
+		if out := callTool("printer", "readable", `{"file":"secret"}`); !strings.Contains(out, "readable") {
 			t.Fatalf("the server cannot read its staged secret: %s", out)
 		}
 		ls, err := l.dockerErr("run", "--rm", "-v", serverVol+":/s:ro", busybox, "ls", "-ln", "/s")
 		if err != nil || !strings.Contains(ls, "-r--------") || !strings.Contains(ls, "61001") {
 			t.Fatalf("staged copy must be 0400 and owned by 61001:\n%s", ls)
 		}
-		if out := callTool("printer", "readable", `{"path":"/etc/shadow"}`); strings.Contains(out, "readable") {
+		if out := callTool("printer", "readable", `{"file":"shadow"}`); strings.Contains(out, "readable") {
 			t.Error("the server could read /etc/shadow")
 		}
 	})
