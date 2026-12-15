@@ -115,3 +115,15 @@ in the proxy: better than a client certificate in the agent's environment, which
 Tests: `TestProxyMutualTLS` (accepted with the right certificate; refused without one, with one from
 another CA, and without `server_name` against an IP), `TestMCPRemoteMutualTLSIsValid`,
 `TestMCPStateFilesMutualTLS`.
+
+## Addendum (2026-12-15): declared extra routes
+
+A server can need data that does not fit in a JSON-RPC call (uploading a 100 MB G-code file: the
+model would have to carry it in its context). `routes: [{path, methods, max_body}]` lets the proxy
+forward exactly those paths to the same upstream, over the same TLS client and with the same auth
+header. Not "all paths": that would turn the proxy into a general tunnel past the tool filter and
+the per-call audit. Requests are matched only on clean, unencoded paths; bodies are streamed and
+bounded; each request is audited (method, path, bytes, status, duration; never content); a route may
+never cover the MCP path; `prepare` lists routes as outside the tool filter. Tests:
+`TestRouteForwardsUploadsStreamedWithAuthAndAudit`, `TestRouteRefusesWhatIsNotDeclared` (ten
+traversal and prefix variants over raw HTTP), `TestRouteConfigValidation`, `TestMCPRoutesValid`.

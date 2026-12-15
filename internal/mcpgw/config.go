@@ -66,6 +66,10 @@ type ProxyConfig struct {
 	Tools ToolFilter `json:"tools,omitempty"`
 	// MaxBodyBytes bounds a client request body (default 4 MiB).
 	MaxBodyBytes int64 `json:"max_body_bytes,omitempty"`
+	// Routes are extra HTTP endpoints of the same upstream, forwarded as they are (uploads, for
+	// example). They are not MCP: the tool filter does not apply, but every request is audited and
+	// bounded. Nothing else besides Path is ever forwarded.
+	Routes []Route `json:"routes,omitempty"`
 }
 
 // Auth is a header the proxy adds to every upstream request.
@@ -218,6 +222,7 @@ func (c *ProxyConfig) Validate() error {
 	if c.MaxBodyBytes < 0 {
 		bad("max_body_bytes must not be negative")
 	}
+	c.validateRoutes(bad)
 	return joinProblems(p)
 }
 
@@ -290,4 +295,72 @@ func joinProblems(p []string) error {
 		return errors.New(p[0])
 	}
 	return errors.New(strings.Join(p, "; "))
+}
+
+// Route is one extra endpoint the proxy forwards to the same upstream.
+type Route struct {
+	// Path is an exact path, or a prefix when it ends in "/" (which then matches only longer paths).
+	Path    string   `json:"path"`
+	Methods []string `json:"methods"`
+	// MaxBodyBytes bounds one request body; bodies are streamed, never buffered.
+	MaxBodyBytes int64 `json:"max_body_bytes"`
+}
+
+// Route limits.
+const (
+	MaxRoutes         = 8
+	MaxRouteBodyBytes = int64(4) << 30 // 4 GiB
+)
+
+var routeMethods = map[string]bool{"GET": true, "HEAD": true, "PUT": true, "POST": true, "DELETE": true}
+
+// Matches reports whether a cleaned request path is this route's.
+func (r Route) Matches(p string) bool {
+	if strings.HasSuffix(r.Path, "/") {
+		return len(p) > len(r.Path) && strings.HasPrefix(p, r.Path)
+	}
+	return p == r.Path
+}
+
+// Allows reports whether the route accepts a method.
+func (r Route) Allows(method string) bool {
+	for _, m := range r.Methods {
+		if m == method {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *ProxyConfig) validateRoutes(bad func(string, ...any)) {
+	if len(c.Routes) > MaxRoutes {
+		bad("at most %d routes", MaxRoutes)
+	}
+	for i, r := range c.Routes {
+		if !validPath(r.Path) || r.Path == "/" {
+			bad("routes[%d].path %q must start with '/', not be '/', and contain no query, fragment or '..'", i, r.Path)
+			continue
+		}
+		// A route must never reach the MCP endpoint: that would bypass the tool filter and the
+		// per-call audit.
+		if r.Path == c.Path || r.Matches(c.Path) || strings.HasPrefix(r.Path, c.Path+"/") {
+			bad("routes[%d].path %q covers the MCP path %q", i, r.Path, c.Path)
+		}
+		for j, o := range c.Routes[:i] {
+			if o.Path == r.Path {
+				bad("routes[%d].path %q repeats routes[%d]", i, r.Path, j)
+			}
+		}
+		if len(r.Methods) == 0 {
+			bad("routes[%d].methods must list at least one method", i)
+		}
+		for _, m := range r.Methods {
+			if !routeMethods[m] {
+				bad("routes[%d].methods: %q is not one of GET, HEAD, PUT, POST, DELETE", i, m)
+			}
+		}
+		if r.MaxBodyBytes < 0 || r.MaxBodyBytes > MaxRouteBodyBytes {
+			bad("routes[%d].max_body_bytes must be 0-%d", i, MaxRouteBodyBytes)
+		}
+	}
 }

@@ -73,6 +73,9 @@ var (
 		"tools": {Kind: strictyaml.Object, Sub: &strictyaml.Schema{Keys: map[string]strictyaml.Field{
 			"allow": {Kind: strictyaml.ScalarList}, "deny": {Kind: strictyaml.ScalarList},
 		}}},
+		"routes": {Kind: strictyaml.ObjectList, Sub: &strictyaml.Schema{Keys: map[string]strictyaml.Field{
+			"path": {}, "methods": {Kind: strictyaml.ScalarList}, "max_body": {},
+		}}},
 	}}
 	mcpSchema = &strictyaml.Schema{Keys: map[string]strictyaml.Field{
 		"servers": {Kind: strictyaml.ObjectList, Sub: mcpServerSchema},
@@ -228,6 +231,10 @@ func cloneMCPServers(in []MCPServer) []MCPServer {
 		s.Secrets = append([]MCPSecret(nil), s.Secrets...)
 		s.Tools.Allow = append([]string(nil), s.Tools.Allow...)
 		s.Tools.Deny = append([]string(nil), s.Tools.Deny...)
+		s.Routes = append([]MCPRoute(nil), s.Routes...)
+		for j := range s.Routes {
+			s.Routes[j].Methods = append([]string(nil), s.Routes[j].Methods...)
+		}
 		if s.Auth != nil {
 			a := *s.Auth
 			s.Auth = &a

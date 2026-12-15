@@ -22,6 +22,7 @@ type MCPServer struct {
 	Reach  []string `json:"reach"`            // local: "name:port -> target", empty means nothing
 	Auth   string   `json:"auth,omitempty"`   // "Authorization from secret bridge_token"
 	TLS    string   `json:"tls,omitempty"`    // "mutual TLS (client cert bridge_agent_cert), server name printer"
+	Routes []string `json:"routes,omitempty"` // "PUT /agent/files/* (up to 150m)"
 	Tools  string   `json:"tools"`            // human summary of the tool filter
 }
 
@@ -42,6 +43,17 @@ func MCPSummary(c *config.Config) []MCPServer {
 		}
 		if s.Auth != nil {
 			m.Auth = fmt.Sprintf("%s header from secret %s", s.Auth.Header, s.Auth.Secret)
+		}
+		for _, r := range s.Routes {
+			p := r.Path
+			if strings.HasSuffix(p, "/") {
+				p += "*"
+			}
+			limit := r.MaxBody
+			if limit == "" {
+				limit = "4m"
+			}
+			m.Routes = append(m.Routes, fmt.Sprintf("%s %s (bodies up to %s)", strings.Join(r.Methods, ","), p, limit))
 		}
 		if t := s.TLS; t != nil {
 			parts := []string{}

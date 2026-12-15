@@ -432,3 +432,26 @@ func TestMCPStateFilesMutualTLS(t *testing.T) {
 		t.Error("the client key must not be mounted anywhere else")
 	}
 }
+
+func TestMCPStateFilesRoutes(t *testing.T) {
+	c := config.Default()
+	c.Project = "demo"
+	c.MCP.Servers = []config.MCPServer{{Name: "printer", Remote: "http://10.0.0.5:8765/mcp",
+		Routes: []config.MCPRoute{{Path: "/agent/files/", Methods: []string{"PUT"}, MaxBody: "150m"}}}}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	files, err := MCPStateFiles(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p mcpgw.ProxyConfig
+	for _, f := range files {
+		if f.Path == ".kennel/state/mcp/printer/proxy.json" {
+			mustJSON(t, f.Content, &p)
+		}
+	}
+	if len(p.Routes) != 1 || p.Routes[0].Path != "/agent/files/" || p.Routes[0].MaxBodyBytes != 150<<20 || p.Routes[0].Methods[0] != "PUT" {
+		t.Errorf("routes: %+v", p.Routes)
+	}
+}

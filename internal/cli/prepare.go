@@ -139,6 +139,13 @@ func printMCP(w io.Writer, servers []prepare.MCPServer) {
 		if s.TLS != "" {
 			writef(w, "      tls:    %s (the client key stays in kennel's proxy)\n", s.TLS)
 		}
+		for i, r := range s.Routes {
+			label := "      also:   "
+			if i > 0 {
+				label = "              "
+			}
+			writef(w, "%s%s, audited; not covered by the tool filter\n", label, r)
+		}
 		writef(w, "      tools:  %s\n", s.Tools)
 	}
 	writef(w, "  MCP changes take effect when the containers and the agent restart (`kennel up`, then `kennel run`).\n")

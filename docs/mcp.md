@@ -87,3 +87,22 @@ network; TLS runs from the proxy to the server.
 ## Limits
 
 Streamable HTTP only (no stdio, no legacy SSE transport). Arguments and results are never logged.
+
+## Extra endpoints: uploads and the like (`routes`)
+
+Some servers take data that does not fit in a tool call (a 100 MB G-code file cannot pass through
+the model's context). Declare those endpoints; kennel's proxy forwards exactly them, to the same
+server, with the same TLS client certificate and auth header:
+
+```yaml
+      routes:
+        - {path: /agent/files/, methods: [PUT], max_body: 150m}   # a prefix: ends in "/"
+```
+
+The agent then uploads with, for example, `curl -T part.gcode http://printer:8080/agent/files/jobs/part.gcode`
+and calls a tool to use it. Anything not declared stays 404. Paths are matched after refusing
+encoded characters and anything not already clean (`..`, `//`), bodies are streamed and cut off at
+`max_body` (default 4m, at most 4g), and every request is audited with its path, size and status,
+never its content (`kennel logs --mcp printer`). Routes are not MCP calls: the tool filter does not
+apply to them, so the server's own checks must (`kennel up` says so next to each route). A route may
+never cover the MCP path.

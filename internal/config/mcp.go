@@ -133,6 +133,7 @@ func (c *Config) validateMCP(bad func(key, format string, args ...any)) {
 			c.validateMCPLocal(key, s, bad)
 		}
 		c.validateMCPSecrets(key, s, bad)
+		c.validateMCPRoutes(key, s, bad)
 		if n := len(s.Tools.Allow) + len(s.Tools.Deny); n > MaxMCPTools {
 			bad(key+".tools", "at most %d tool names", MaxMCPTools)
 		}
@@ -476,4 +477,59 @@ func hasSecret(s MCPServer, name string) bool {
 		}
 	}
 	return false
+}
+
+// MaxMCPRoutes bounds a server's routes; MaxMCPRouteBody bounds one route's request body.
+const (
+	MaxMCPRoutes    = 8
+	MaxMCPRouteBody = int64(4) << 30
+)
+
+var mcpRouteMethods = map[string]bool{"GET": true, "HEAD": true, "PUT": true, "POST": true, "DELETE": true}
+
+// RouteMaxBody is a route's body limit in bytes (0: the proxy's default).
+func (r MCPRoute) RouteMaxBody() int64 {
+	if r.MaxBody == "" {
+		return 0
+	}
+	n, _ := ParseMemory(r.MaxBody)
+	return n
+}
+
+func (c *Config) validateMCPRoutes(key string, s MCPServer, bad func(key, format string, args ...any)) {
+	if len(s.Routes) > MaxMCPRoutes {
+		bad(key+".routes", "at most %d routes", MaxMCPRoutes)
+	}
+	endpoint := s.EndpointPath()
+	seen := map[string]bool{}
+	for j, r := range s.Routes {
+		rk := fmt.Sprintf("%s.routes[%d]", key, j)
+		switch {
+		case !validURLPath(r.Path) || r.Path == "/":
+			bad(rk+".path", "%q must start with '/', not be '/', and contain no query, fragment, spaces or '..' (end it with '/' for a prefix)", r.Path)
+		case r.Path == endpoint || strings.HasPrefix(endpoint, r.Path) && strings.HasSuffix(r.Path, "/") || strings.HasPrefix(r.Path, endpoint+"/"):
+			// A route must never reach the MCP endpoint: that would bypass the tool filter.
+			bad(rk+".path", "%q covers the MCP path %q", r.Path, endpoint)
+		case seen[r.Path]:
+			bad(rk+".path", "%q is declared twice", r.Path)
+		}
+		seen[r.Path] = true
+		if len(r.Methods) == 0 {
+			bad(rk+".methods", "must list at least one method")
+		}
+		for _, m := range r.Methods {
+			if !mcpRouteMethods[m] {
+				bad(rk+".methods", "%q is not one of GET, HEAD, PUT, POST, DELETE (uppercase)", m)
+			}
+		}
+		if r.MaxBody != "" {
+			n, err := ParseMemory(r.MaxBody)
+			switch {
+			case err != nil:
+				bad(rk+".max_body", "%v", err)
+			case n > MaxMCPRouteBody:
+				bad(rk+".max_body", "%s is above the limit of 4g", r.MaxBody)
+			}
+		}
+	}
 }

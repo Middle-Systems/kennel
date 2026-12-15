@@ -53,6 +53,9 @@ func MCPStateFiles(c *config.Config) ([]File, error) {
 			Path:    s.EndpointPath(),
 			Tools:   mcpgw.ToolFilter{Allow: s.Tools.Allow, Deny: s.Tools.Deny},
 		}
+		for _, r := range s.Routes {
+			p.Routes = append(p.Routes, mcpgw.Route{Path: r.Path, Methods: r.Methods, MaxBodyBytes: r.RouteMaxBody()})
+		}
 		if s.IsRemote() {
 			p.Upstream = s.Remote
 			if s.CAFile != "" {

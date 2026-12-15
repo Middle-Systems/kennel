@@ -164,6 +164,9 @@ type MCPServer struct {
 	Secrets []MCPSecret `yaml:"secrets,omitempty" json:"secrets"`
 	// Tools restricts what the agent may list and call, enforced by kennel's proxy.
 	Tools MCPTools `yaml:"tools,omitempty" json:"tools"`
+	// Routes are extra HTTP endpoints of the server kennel's proxy forwards (uploads, say). Not MCP:
+	// the tool filter does not apply; every request is audited and its body bounded.
+	Routes []MCPRoute `yaml:"routes,omitempty" json:"routes"`
 }
 
 // IsRemote reports mode B.
@@ -201,6 +204,13 @@ type MCPTLS struct {
 	ClientCert string `yaml:"client_cert,omitempty" json:"client_cert"` // presented for mutual TLS
 	ClientKey  string `yaml:"client_key,omitempty" json:"client_key"`
 	ServerName string `yaml:"server_name,omitempty" json:"server_name"` // the name in the server's certificate
+}
+
+// MCPRoute is one extra endpoint: an exact path, or a prefix ending in "/".
+type MCPRoute struct {
+	Path    string   `yaml:"path" json:"path"`
+	Methods []string `yaml:"methods" json:"methods"`
+	MaxBody string   `yaml:"max_body,omitempty" json:"max_body"` // e.g. "150m"; default 4m
 }
 
 // MCPTools filters tools. An empty allow list means every tool not denied; deny wins.
