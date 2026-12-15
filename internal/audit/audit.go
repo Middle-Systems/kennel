@@ -127,7 +127,7 @@ func (l *Logger) openLocked() error {
 	f, err := os.OpenFile(l.path(0), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644) // #nosec G302 -- host user must read the log
 	if err != nil {
 		if errors.Is(err, fs.ErrPermission) {
-			return fmt.Errorf("audit: open log: %w\n  the audit directory is not writable by this container's uid (%d). kennel's containers write to a Docker volume that takes its ownership from the image's /var/log/kennel; a volume first created from an older image is root-owned. Fix: rebuild the image (docs/troubleshooting.md), then `kennel down` and remove the audit volume (`docker volume ls`, `docker volume rm kennel-<project>_audit`) before `kennel up`", err, os.Getuid())
+			return fmt.Errorf("audit: open log: %w (this container runs as uid %d; `kennel up` on the host explains the cause and the fix)", err, os.Getuid())
 		}
 		return fmt.Errorf("audit: open log: %w", err)
 	}

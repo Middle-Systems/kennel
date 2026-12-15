@@ -452,3 +452,28 @@ func TestLogsMCPReadsTheProxyLog(t *testing.T) {
 		t.Errorf("an undeclared server must be refused: %v", err)
 	}
 }
+
+// `kennel up` refuses to start a sandbox from generated files this kennel would not generate (the
+// config changed without `kennel init`, or another kennel version wrote them).
+func TestUpRefusesStaleGeneratedFiles(t *testing.T) {
+	log := fakeEngine(t)
+	dir := initialisedProject(t, "go-http")
+	cfg := filepath.Join(dir, ".kennel", "config.yaml")
+	b, _ := os.ReadFile(cfg)
+	if err := os.WriteFile(cfg, []byte(strings.Replace(string(b), "ports: []", "ports: [5173]", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := runWith(t, "", "up", "--project-dir", dir)
+	if err == nil || !strings.Contains(err.Error(), ".devcontainer/compose.yaml") || !strings.Contains(err.Error(), "run `kennel init`") {
+		t.Fatalf("want a refusal naming the stale file and the fix, got %v", err)
+	}
+	if firstIndex(calls(t, log), " up ") >= 0 {
+		t.Error("nothing may be started from stale files")
+	}
+	if _, _, err := runWith(t, "", "init", "--project-dir", dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := runWith(t, "", "up", "--project-dir", dir); err != nil {
+		t.Errorf("after `kennel init`, up must work: %v", err)
+	}
+}

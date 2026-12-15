@@ -406,8 +406,8 @@ func TestSecretsAreMountedButNeverRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(strings.Join(stale.Warnings, "\n"), "run `kennel init`") {
-		t.Errorf("config edited but compose.yaml stale: prepare must warn: %v", stale.Warnings)
+	if !strings.Contains(strings.Join(stale.Stale, ","), ".devcontainer/compose.yaml") || !strings.Contains(strings.Join(stale.Warnings, "\n"), "`kennel init`") {
+		t.Errorf("config edited but compose.yaml stale: prepare must list it and warn: stale=%v warnings=%v", stale.Stale, stale.Warnings)
 	}
 	reinit(t, root)
 	res, err := Run(Options{Root: root})
