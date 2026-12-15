@@ -79,6 +79,11 @@ COPY --from=agent-claude /opt/claude /opt/claude
 
 # kennel's files (decisions/0013), root-owned: `kennel-status` (notices, the status line, the session
 # context), and for Claude Code a wrapper that starts it with kennel's settings, plugin and MCP servers.
+{{- if .Claude}}
+# Made first: COPY --chmod gives the parent directories it creates the file's mode too, and a 0644
+# directory cannot be entered by the agent's user.
+RUN install -d -m 0755 /etc/kennel/claude/plugin/.claude-plugin /etc/kennel/claude/plugin/hooks
+{{- end}}
 {{- range .AgentKit}}
 COPY --chmod={{.Mode}} <<"{{.HeredocEnd}}" {{.Path}}
 {{.Content}}{{.HeredocEnd}}
