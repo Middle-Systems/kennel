@@ -53,6 +53,13 @@ type ProxyConfig struct {
 	Upstream string `json:"upstream"`
 	// CAFile verifies an https upstream (the image has no CA bundle). Required for https.
 	CAFile string `json:"ca_file,omitempty"`
+	// ClientCert and ClientKey (PEM files) are presented to an https upstream that asks for a client
+	// certificate (mutual TLS). Both or neither. The key never leaves this proxy.
+	ClientCert string `json:"client_cert,omitempty"`
+	ClientKey  string `json:"client_key,omitempty"`
+	// ServerName is the name the upstream certificate must carry, when the upstream is reached by an
+	// address that is not in its certificate (an IP, say). Default: the upstream host.
+	ServerName string `json:"server_name,omitempty"`
 	// Auth, when set, replaces any client-supplied value of Header with Prefix + the contents of
 	// SecretFile (trailing newline trimmed). The file is read at start-up.
 	Auth  *Auth      `json:"auth,omitempty"`
@@ -180,6 +187,15 @@ func (c *ProxyConfig) Validate() error {
 	if u != nil && u.Port() != "" && !validPort(u.Port()) {
 		bad("upstream %q has an invalid port (must be 1-65535)", c.Upstream)
 	}
+	if (c.ClientCert == "") != (c.ClientKey == "") {
+		bad("client_cert and client_key go together")
+	}
+	if (c.ClientCert != "" || c.ServerName != "") && (u == nil || u.Scheme != "https") {
+		bad("client_cert, client_key and server_name apply to an https upstream only")
+	}
+	if c.ServerName != "" && !hostnameRe.MatchString(c.ServerName) {
+		bad("server_name %q is not a valid host name", c.ServerName)
+	}
 	if c.Auth != nil {
 		if !headerRe.MatchString(c.Auth.Header) {
 			bad("auth.header %q is not a valid header name", c.Auth.Header)
@@ -206,6 +222,9 @@ func (c *ProxyConfig) Validate() error {
 }
 
 var headerRe = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
+
+// hostnameRe is a DNS name (labels of letters, digits and hyphens).
+var hostnameRe = regexp.MustCompile(`^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
 
 // Validate checks an egress config.
 func (c *EgressConfig) Validate() error {

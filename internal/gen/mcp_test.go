@@ -386,3 +386,49 @@ func contains(list []string, s string) bool {
 	}
 	return false
 }
+
+// A remote server with mutual TLS: the proxy config points at the staged files, and the staging
+// container (never the agent, never the proxy directly) mounts the host files.
+func TestMCPStateFilesMutualTLS(t *testing.T) {
+	c := config.Default()
+	c.Project = "demo"
+	c.MCP.Servers = []config.MCPServer{{
+		Name: "printer", Remote: "https://192.168.1.50:8765/mcp",
+		TLS: &config.MCPTLS{CA: "bridge_ca", ClientCert: "bridge_agent_cert", ClientKey: "bridge_agent_key", ServerName: "printer"},
+		Secrets: []config.MCPSecret{
+			{Name: "bridge_ca", SourceFile: "~/b/ca.pem"},
+			{Name: "bridge_agent_cert", SourceFile: "~/b/agent.pem"},
+			{Name: "bridge_agent_key", SourceFile: "~/b/agent-key.pem"},
+		},
+	}}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	files, err := MCPStateFiles(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p mcpgw.ProxyConfig
+	for _, f := range files {
+		if f.Path == ".kennel/state/mcp/printer/proxy.json" {
+			mustJSON(t, f.Content, &p)
+		}
+	}
+	if p.CAFile != "/run/secrets/bridge_ca" || p.ClientCert != "/run/secrets/bridge_agent_cert" || p.ClientKey != "/run/secrets/bridge_agent_key" || p.ServerName != "printer" {
+		t.Errorf("proxy TLS config: %+v", p)
+	}
+	ov, err := Override(OverrideInputs{Config: c, MCPClientDir: "${KENNEL_STATE}/mcp/agent", MCPSources: map[string]string{
+		"printer/bridge_ca": "/h/ca.pem", "printer/bridge_agent_cert": "/h/agent.pem", "printer/bridge_agent_key": "/h/agent-key.pem",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(ov.Content)
+	i := strings.Index(body, "mcpsecrets-printer:")
+	if i < 0 || !strings.Contains(body[i:], `target: "/in/bridge_agent_key"`) {
+		t.Errorf("the client key must be staged by mcpsecrets-printer:\n%s", body)
+	}
+	if strings.Contains(body[:max(i, 0)], "agent-key.pem") {
+		t.Error("the client key must not be mounted anywhere else")
+	}
+}

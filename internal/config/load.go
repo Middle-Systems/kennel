@@ -64,6 +64,9 @@ var (
 		"auth": {Kind: strictyaml.Object, Sub: &strictyaml.Schema{Keys: map[string]strictyaml.Field{
 			"header": {}, "prefix": {}, "secret": {},
 		}}},
+		"tls": {Kind: strictyaml.Object, Sub: &strictyaml.Schema{Keys: map[string]strictyaml.Field{
+			"ca": {}, "client_cert": {}, "client_key": {}, "server_name": {},
+		}}},
 		"secrets": {Kind: strictyaml.ObjectList, Sub: &strictyaml.Schema{Keys: map[string]strictyaml.Field{
 			"name": {}, "source_file": {}, "path_env": {},
 		}}},
@@ -228,6 +231,10 @@ func cloneMCPServers(in []MCPServer) []MCPServer {
 		if s.Auth != nil {
 			a := *s.Auth
 			s.Auth = &a
+		}
+		if s.TLS != nil {
+			t := *s.TLS
+			s.TLS = &t
 		}
 		if s.Env != nil {
 			env := make(map[string]string, len(s.Env))

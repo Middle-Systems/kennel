@@ -155,6 +155,9 @@ type MCPServer struct {
 	CAFile string `yaml:"ca_file,omitempty" json:"ca_file"`
 	// Auth adds a header from a secret to every request kennel forwards to a remote server.
 	Auth *MCPAuth `yaml:"auth,omitempty" json:"auth,omitempty"`
+	// TLS configures an https remote: the CA that verifies it, a client certificate for mutual TLS,
+	// and the name its certificate carries. All three files are secrets of this server.
+	TLS *MCPTLS `yaml:"tls,omitempty" json:"tls,omitempty"`
 
 	// Secrets are mounted into this server's container (mode A) or into kennel's proxy for Auth
 	// (mode B). Never into the agent.
@@ -189,6 +192,15 @@ type MCPAuth struct {
 	Header string `yaml:"header" json:"header"`
 	Prefix string `yaml:"prefix,omitempty" json:"prefix"`
 	Secret string `yaml:"secret" json:"secret"` // name of one of the server's secrets
+}
+
+// MCPTLS names this server's secrets that hold the TLS material kennel's proxy uses (ADR 0011).
+// The client key stays in the proxy: the agent never holds it.
+type MCPTLS struct {
+	CA         string `yaml:"ca,omitempty" json:"ca"`                   // verifies the server (alternative to ca_file)
+	ClientCert string `yaml:"client_cert,omitempty" json:"client_cert"` // presented for mutual TLS
+	ClientKey  string `yaml:"client_key,omitempty" json:"client_key"`
+	ServerName string `yaml:"server_name,omitempty" json:"server_name"` // the name in the server's certificate
 }
 
 // MCPTools filters tools. An empty allow list means every tool not denied; deny wins.

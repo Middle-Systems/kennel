@@ -104,3 +104,14 @@ Engine and item 3 are still to run.
   only by its versioned JSON documents, depending on kennel only for the address guard and the
   audit writer. Extract when the config has been stable in real use, a second consumer exists, and
   no existing project covers it.
+
+## Addendum (2026-12-15): mutual TLS to remote servers
+
+A remote `https` server can require a client certificate. `tls: {ca, client_cert, client_key,
+server_name}` names secrets of that server; they are staged for kennel's proxy like the auth secret,
+the proxy presents the certificate and verifies the server against the CA (as `server_name` when the
+server is reached by an address its certificate does not name). The client key therefore lives only
+in the proxy: better than a client certificate in the agent's environment, which the agent could read.
+Tests: `TestProxyMutualTLS` (accepted with the right certificate; refused without one, with one from
+another CA, and without `server_name` against an IP), `TestMCPRemoteMutualTLSIsValid`,
+`TestMCPStateFilesMutualTLS`.

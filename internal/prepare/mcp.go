@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/middle-systems/kennel/internal/config"
 	"github.com/middle-systems/kennel/internal/gen"
@@ -20,6 +21,7 @@ type MCPServer struct {
 	Remote string   `json:"remote,omitempty"` // remote: the one endpoint kennel's proxy dials
 	Reach  []string `json:"reach"`            // local: "name:port -> target", empty means nothing
 	Auth   string   `json:"auth,omitempty"`   // "Authorization from secret bridge_token"
+	TLS    string   `json:"tls,omitempty"`    // "mutual TLS (client cert bridge_agent_cert), server name printer"
 	Tools  string   `json:"tools"`            // human summary of the tool filter
 }
 
@@ -40,6 +42,19 @@ func MCPSummary(c *config.Config) []MCPServer {
 		}
 		if s.Auth != nil {
 			m.Auth = fmt.Sprintf("%s header from secret %s", s.Auth.Header, s.Auth.Secret)
+		}
+		if t := s.TLS; t != nil {
+			parts := []string{}
+			if t.ClientCert != "" {
+				parts = append(parts, "mutual TLS (client certificate from secret "+t.ClientCert+")")
+			}
+			if t.CA != "" {
+				parts = append(parts, "server verified with CA from secret "+t.CA)
+			}
+			if t.ServerName != "" {
+				parts = append(parts, "as \""+t.ServerName+"\"")
+			}
+			m.TLS = strings.Join(parts, ", ")
 		}
 		switch {
 		case len(s.Tools.Allow) > 0 && len(s.Tools.Deny) > 0:

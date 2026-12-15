@@ -40,7 +40,7 @@ container the agent cannot modify. See `PROJECT_SPEC.md` for scope and milestone
   optional tool allow/deny list it cannot bypass), and a local server reaches only the
   `host:port` targets you declare, LAN addresses included. A server that already runs elsewhere
   (`remote:`) gets a forwarder pinned to its one URL, which adds the auth token so the agent
-  never holds it. Unverified on a live engine yet: spike S11.
+  never holds it (or a client certificate, for mutual TLS). Guide: docs/mcp.md.
 - A 3 MB `FROM scratch` gateway image (`make gateway-image`).
 - End-to-end tests that build the real topology and attack it from the agent container (`make e2e`).
 

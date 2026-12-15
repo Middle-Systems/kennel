@@ -61,6 +61,16 @@ func MCPStateFiles(c *config.Config) ([]File, error) {
 			if s.Auth != nil {
 				p.Auth = &mcpgw.Auth{Header: s.Auth.Header, Prefix: s.Auth.Prefix, SecretFile: "/run/secrets/" + s.Auth.Secret}
 			}
+			if t := s.TLS; t != nil {
+				// The TLS files are secrets of this server, staged for the proxy like the auth secret.
+				if t.CA != "" {
+					p.CAFile = "/run/secrets/" + t.CA
+				}
+				if t.ClientCert != "" {
+					p.ClientCert, p.ClientKey = "/run/secrets/"+t.ClientCert, "/run/secrets/"+t.ClientKey
+				}
+				p.ServerName = t.ServerName
+			}
 		} else {
 			p.Upstream = fmt.Sprintf("http://mcp-%s:%d%s", s.Name, s.Port, s.EndpointPath())
 		}

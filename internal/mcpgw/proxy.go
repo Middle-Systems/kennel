@@ -166,7 +166,19 @@ func NewProxy(o ProxyOptions) (*Proxy, error) {
 		if !pool.AppendCertsFromPEM(pem) {
 			return nil, fmt.Errorf("mcpgw: ca_file %s holds no PEM certificates", p.cfg.CAFile)
 		}
-		tlsCfg = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12, ServerName: p.upHost}
+		serverName := p.upHost
+		if p.cfg.ServerName != "" {
+			serverName = p.cfg.ServerName // the upstream is reached by an address its certificate does not name
+		}
+		tlsCfg = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12, ServerName: serverName}
+		if p.cfg.ClientCert != "" {
+			// Mutual TLS: the proxy, not the agent, holds the client key (ADR 0011).
+			cert, err := tls.LoadX509KeyPair(p.cfg.ClientCert, p.cfg.ClientKey)
+			if err != nil {
+				return nil, fmt.Errorf("mcpgw: client certificate: %w", err)
+			}
+			tlsCfg.Certificates = []tls.Certificate{cert}
+		}
 	}
 	if a := p.cfg.Auth; a != nil {
 		v, err := readSecret(a.SecretFile)
