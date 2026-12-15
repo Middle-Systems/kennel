@@ -46,10 +46,10 @@ func TestVerifyCommand(t *testing.T) {
 	p.must(p.cw("", "init"), "init")
 	p.must(p.cw("", "up"), "up")
 
-	t.Run("a correctly configured sandbox passes all 13 checks", func(t *testing.T) {
+	t.Run("a correctly configured sandbox passes all 14 checks", func(t *testing.T) {
 		rep, r := p.verify("--strict")
-		if len(rep.Results) != 13 {
-			t.Fatalf("want 13 checks, got %d", len(rep.Results))
+		if len(rep.Results) != 14 {
+			t.Fatalf("want 14 checks, got %d", len(rep.Results))
 		}
 		for _, res := range rep.Results {
 			if res.Status != "pass" {

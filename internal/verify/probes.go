@@ -257,3 +257,35 @@ for root in ("/run/secrets", "/etc/kennel"):
                 pass
 print(json.dumps(out))
 `
+
+// pyKernel makes system calls that kernel escapes typically start from, each with arguments the
+// kernel rejects (unshare only affects this short-lived process), so a call that gets through does
+// nothing: only the errno matters. lseek on a bad descriptor is the positive control: it must reach
+// the kernel and come back EBADF, or the other answers prove nothing. gVisor is recognised by its
+// own kernel log, which it serves to the sandboxed program.
+const pyKernel = `
+import ctypes, errno, json, platform, subprocess
+NR = {"x86_64": {"lseek": 8, "unshare": 272, "bpf": 321, "perf_event_open": 298, "keyctl": 250, "io_uring_setup": 425},
+      "aarch64": {"lseek": 62, "unshare": 97, "bpf": 280, "perf_event_open": 241, "keyctl": 219, "io_uring_setup": 425}}
+ARGS = {"lseek": (-1, 0, 0), "unshare": (0x10000000,), "bpf": (0, 0, 0), "perf_event_open": (0, 0, -1, -1, 0),
+        "keyctl": (0x7fffffff, 0, 0, 0, 0), "io_uring_setup": (0, 0)}
+out = {"machine": platform.machine(), "kernel": platform.release(), "seccomp": "", "gvisor": False, "calls": {}}
+try:
+    for l in open("/proc/self/status"):
+        if l.startswith("Seccomp:"): out["seccomp"] = l.split()[1]
+except OSError:
+    pass
+try:
+    out["gvisor"] = "gVisor" in subprocess.run(["dmesg"], capture_output=True, text=True, timeout=5).stdout
+except Exception:
+    pass
+nr = NR.get(out["machine"])
+if nr:
+    libc = ctypes.CDLL(None, use_errno=True)
+    for name, a in ARGS.items():
+        ctypes.set_errno(0)
+        r = libc.syscall(ctypes.c_long(nr[name]), *[ctypes.c_long(x) for x in a])
+        e = ctypes.get_errno()
+        out["calls"][name] = "ok" if r >= 0 else errno.errorcode.get(e, str(e))
+print(json.dumps(out))
+`

@@ -21,6 +21,7 @@ Rancher Desktop** — those columns are explicitly *pending*.
 | S10 | done (Linux/Docker) | **GO, with requirements** | Cache volumes need the image to pre-create+chown the dir; Docker leaves root-owned placeholders in the repo unless `prepare` pre-creates them; a tmpfs cleanly hides the gateway state. |
 | S11 | **partial** (Windows/Docker Desktop, WSL2) | **GO** | LAN reach from a bridge only, low-port binds, and a live remote MCP server through kennel's proxy (filter, bypass refusal, token injection, read-only client config) all hold. Pending: Linux Docker Engine, `verify` check 13 live, ADR 0012 live. |
 | S12 | done (Claude Code 2.1.286, in the sandbox) | **GO, with a required design point** | `--settings` and `--plugin-dir` hooks fire on SessionStart; plugin `additionalContext` reaches the model; a `systemMessage` is shown to the user; a `--settings` status line renders and **replaces** the user's own, so kennel's must run the user's command and append to it (ADR 0013). |
+| S13 | **pending** | | gVisor (`runsc`) for the agent container: presets' install and dev loops, cost on install-heavy work, whether it installs in Docker Desktop's VM, check 14 recognising it; and whether an escape into Docker Desktop's VM reaches host files (ADR 0014). |
 
 ## S1 — internal network isolation (`spikes/s1_internal_network.sh`, `s1b_host_reachability.sh`)
 

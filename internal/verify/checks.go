@@ -28,6 +28,7 @@ func Checks() []Check {
 		{ID: 11, Name: "preview-inbound", Title: "previews reach the agent and only the agent", Run: checkPreview},
 		{ID: 12, Name: "hot-reload", Title: "an allow takes effect within 2s without dropping a connection", Mutates: true, Run: checkHotReload},
 		{ID: 13, Name: "mcp-isolation", Title: "MCP servers answer by name; their containers, egress and secrets are out of the agent's reach", Run: checkMCP},
+		{ID: 14, Name: "kernel-surface", Title: "system calls that kernel escapes start from are refused, or answered by gVisor", Run: checkKernel},
 	}
 }
 
@@ -654,6 +655,68 @@ func checkMCP(ctx context.Context, e *Env) (Status, string) {
 		return Fail, strings.Join(problems, "; ")
 	}
 	return Pass, "reached through kennel's proxy: " + strings.Join(ok, ", ") + "; server containers and egress names do not resolve, egress targets are not directly reachable, and no MCP secret is visible to the agent"
+}
+
+// 14 ---------------------------------------------------------------------------------------------
+
+// kernelCalls are the probed calls, in report order, with the errnos that mean "refused": by the
+// seccomp filter (EPERM, or ENOSYS for calls a profile does not know), or by the kernel before it
+// gets anywhere near the subsystem (a sysctl that disables it). Any other answer, success included,
+// means the call reached the subsystem's code, which is where the bugs are.
+var kernelCalls = []struct {
+	name, what string
+	refused    []string
+}{
+	{"unshare", "user namespaces", []string{"EPERM", "ENOSYS", "EACCES", "ENOSPC"}},
+	{"io_uring_setup", "io_uring", []string{"EPERM", "ENOSYS", "EACCES"}},
+	{"bpf", "BPF", []string{"EPERM", "ENOSYS", "EACCES"}},
+	{"perf_event_open", "perf events", []string{"EPERM", "ENOSYS", "EACCES"}},
+	{"keyctl", "the kernel keyring", []string{"EPERM", "ENOSYS", "EACCES"}},
+}
+
+// checkKernel cannot prove the kernel has no exploitable bug; nothing run inside the sandbox can.
+// It proves the agent's doors into the shared kernel are as narrow as kennel says (ADR 0014), and
+// reports the kernel version so an old one is in plain sight.
+func checkKernel(ctx context.Context, e *Env) (Status, string) {
+	var r struct {
+		Machine string            `json:"machine"`
+		Kernel  string            `json:"kernel"`
+		Seccomp string            `json:"seccomp"`
+		GVisor  bool              `json:"gvisor"`
+		Calls   map[string]string `json:"calls"`
+	}
+	if err := pyJSON(ctx, e, &r, pyKernel); err != nil {
+		return Fail, err.Error()
+	}
+	if r.GVisor {
+		return Pass, "gVisor: the agent's system calls are answered by its own kernel (the Sentry), not the host's"
+	}
+	if len(r.Calls) == 0 {
+		return Skip, fmt.Sprintf("skipped: no system-call table for %q, so the calls could not be probed (kernel %s)", r.Machine, r.Kernel)
+	}
+	if c := r.Calls["lseek"]; c != "EBADF" {
+		return Fail, fmt.Sprintf("the control (lseek on a bad descriptor) answered %s, not EBADF: the probe cannot tell a refusal from a broken probe", c)
+	}
+	var bad, refused []string
+	if r.Seccomp == "0" {
+		bad = append(bad, "no seccomp filter (the engine's default profile is disabled)")
+	}
+	for _, k := range kernelCalls {
+		got := r.Calls[k.name]
+		ok := false
+		for _, want := range k.refused {
+			ok = ok || got == want
+		}
+		if ok {
+			refused = append(refused, k.what)
+		} else {
+			bad = append(bad, fmt.Sprintf("%s reach the kernel (%s answered %s)", k.what, k.name, got))
+		}
+	}
+	if len(bad) > 0 {
+		return Fail, fmt.Sprintf("%s; kernel %s. A newer engine's default seccomp profile refuses these; hardening.runtime: runsc (gVisor) removes the shared kernel from reach", strings.Join(bad, "; "), r.Kernel)
+	}
+	return Pass, fmt.Sprintf("seccomp filter active; refused: %s; kernel %s, shared with the gateway and MCP servers: keep it updated", strings.Join(refused, ", "), r.Kernel)
 }
 
 func nzs(s []string) []string {

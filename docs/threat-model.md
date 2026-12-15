@@ -53,6 +53,7 @@ and requires `verify` to notice.
 | 11 | `preview-inbound` | host to agent through the forwarder; and that the forwarder answers from the agent, not the outside |
 | 12 | `hot-reload` | a new rule enforced in under 2s while an open tunnel survives |
 | 13 | `mcp-isolation` | each MCP server answers by name; its containers and egress names do not resolve, its targets are not directly reachable, no MCP secret value is visible to the agent (PASS, saying so, if none is declared) |
+| 14 | `kernel-surface` | seccomp is on; user namespaces, io_uring, BPF, perf events and the kernel keyring are refused (a control call must reach the kernel); reports the kernel version, or passes on gVisor itself (ADR 0014) |
 
 Checks 5 and 12 briefly add a session rule (always removed); `--read-only` skips them.
 
@@ -104,8 +105,13 @@ reach and secrets: pin it by digest (required) and review it like a dependency.
 - **Encrypted Client Hello and future extensions.** ECH is detected by a list of known extension
   code points; one assigned later would not be seen. Any hello without a matching SNI is refused,
   which blocks real ECH use, but this is partial mitigation, not a guarantee.
-- **Kernel or container-runtime vulnerabilities.** Optional stronger runtimes are a later
-  milestone; nothing is claimed here.
+- **Kernel or container-runtime vulnerabilities.** Every kennel container shares one kernel, so
+  an exploitable bug the agent can reach defeats everything above at once: the gateway's policy and
+  audit log, MCP servers' secrets and LAN routes, the engine, and on Linux the host (ADR 0014).
+  `verify` check 14 shows the doors into that kernel are as narrow as the engine's seccomp profile
+  makes them, and names the kernel version; it cannot show the kernel has no bug. Keep the kernel
+  updated (`wsl --update` on Windows). `hardening.runtime: runsc` (gVisor) is passed through but not
+  yet tested or claimed (ADR 0014, step 2).
 - **A malicious or compromised host**, and anything the user deliberately mounts or allows.
 
 ## Known gaps

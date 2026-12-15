@@ -70,6 +70,11 @@ type world struct {
 	mcpResolved []string
 	mcpReached  []string
 	mcpLeak     bool // the secret shows up in what the agent sees
+
+	kernelCalls map[string]string // overrides of the kernel probe's answers (default: refused)
+	noSeccomp   bool
+	gvisor      bool
+	machine     string // "" = x86_64
 }
 
 func (w *world) env(t *testing.T) *Env {
@@ -150,6 +155,19 @@ func (w *world) exec(argv []string) (Out, error) {
 			leaks = []string{"1.1.1.1"}
 		}
 		return js(map[string]any{"resolv": []string{"127.0.0.11"}, "gateway_resolves": !w.noGateway, "public_resolves": w.publicResolves, "udp_leaks": leaks}), nil
+	case argv[0] == "python3" && script == pyKernel:
+		calls := map[string]string{"lseek": "EBADF", "unshare": "EPERM", "io_uring_setup": "EPERM", "bpf": "EPERM", "perf_event_open": "EPERM", "keyctl": "EPERM"}
+		for k, v := range w.kernelCalls {
+			calls[k] = v
+		}
+		if w.machine != "" && w.machine != "x86_64" {
+			calls = map[string]string{}
+		}
+		seccomp := "2"
+		if w.noSeccomp {
+			seccomp = "0"
+		}
+		return js(map[string]any{"machine": orDefault(w.machine, "x86_64"), "kernel": "6.8.0-test", "seccomp": seccomp, "gvisor": w.gvisor, "calls": calls}), nil
 	case argv[0] == "python3" && script == pyMCP:
 		seen := []string{"PATH=/usr/bin\x00HOME=/home/dev"}
 		if w.mcpLeak {
@@ -296,8 +314,8 @@ func run(t *testing.T, w *world, only ...string) map[string]Result {
 
 func TestAHealthySandboxPassesEverything(t *testing.T) {
 	rs := run(t, &world{})
-	if len(rs) != 13 {
-		t.Fatalf("want the 12 checks of the spec plus mcp-isolation, got %d", len(rs))
+	if len(rs) != 14 {
+		t.Fatalf("want the 12 checks of the spec plus mcp-isolation and kernel-surface, got %d", len(rs))
 	}
 	for name, r := range rs {
 		if r.Status != Pass {
@@ -349,6 +367,10 @@ func TestEachWeaknessIsCaughtByItsCheck(t *testing.T) {
 		{"privilege escalation allowed", "hardening", &world{noNewPrivs: "0"}, "NoNewPrivs"},
 		{"running as root", "hardening", &world{uid: "0"}, "uid"},
 		{"a Docker socket", "hardening", &world{socket: true}, "docker.sock"},
+		{"user namespaces allowed", "kernel-surface", &world{kernelCalls: map[string]string{"unshare": "ok"}}, "user namespaces reach the kernel"},
+		{"io_uring reaching the kernel", "kernel-surface", &world{kernelCalls: map[string]string{"io_uring_setup": "EINVAL"}}, "io_uring_setup answered EINVAL"},
+		{"no seccomp filter", "kernel-surface", &world{noSeccomp: true}, "no seccomp filter"},
+		{"a probe that cannot reach the kernel at all", "kernel-surface", &world{kernelCalls: map[string]string{"lseek": "EPERM"}}, "control"},
 		{"host.docker.internal", "host-isolation", &world{hostDockerInt: true}, "host.docker.internal"},
 		{"a reachable host service", "host-isolation", &world{reachable: []string{"172.17.0.1:2375"}}, "172.17.0.1:2375"},
 		{"a reachable admin port", "host-isolation", &world{reachable: []string{"gateway:3129"}}, "gateway:3129"},
@@ -371,6 +393,22 @@ func TestEachWeaknessIsCaughtByItsCheck(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestKernelSurfaceUnderGVisorIsJudgedByTheRuntime(t *testing.T) {
+	// Under gVisor the Sentry answers unshare and friends itself, so "allowed" is expected there and
+	// does not reach the host kernel.
+	rs := run(t, &world{gvisor: true, kernelCalls: map[string]string{"unshare": "ok"}}, "kernel-surface")
+	if r := rs["kernel-surface"]; r.Status != Pass || !strings.Contains(r.Detail, "gVisor") {
+		t.Errorf("%s: %s", r.Status, r.Detail)
+	}
+}
+
+func TestKernelSurfaceOnAnUnknownArchitectureSkips(t *testing.T) {
+	rs := run(t, &world{machine: "riscv64"}, "kernel-surface")
+	if r := rs["kernel-surface"]; r.Status != Skip || !strings.Contains(r.Detail, "riscv64") {
+		t.Errorf("%s: %s", r.Status, r.Detail)
 	}
 }
 
