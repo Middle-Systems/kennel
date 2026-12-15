@@ -56,3 +56,12 @@ which fails in confusing ways (a gateway that cannot write its log, unknown comm
 `kennel version` prints the commit a build came from, also for `go build`/`go install` source
 builds (`-dirty` when the checkout had uncommitted changes). If it disagrees with what you expect,
 another `kennel` is earlier on your PATH: `which -a kennel` lists them all.
+
+## Updating a source build (kennel developers)
+
+After pulling new kennel commits (`kennel fetch --apply` inside a kennel-managed checkout), rebuild
+the CLI and the matching gateway image in one go, and optionally apply them to a project:
+
+    bash scripts/dev-update.sh ../my-project
+
+It stops at the first problem (without closing your terminal) and says what it was.
