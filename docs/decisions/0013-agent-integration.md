@@ -1,6 +1,6 @@
 # 0013: Agent integration: status line, restart notices, sandbox context
 
-Status: proposed (investigation done; not built). Verified against Claude Code 2.1.286, the version
+Status: proposed; spike S12 done (GO). Verified against Claude Code 2.1.286, the version
 kennel pins, by reading its CLI help and the documentation embedded in its binary.
 
 ## Goal
@@ -21,9 +21,10 @@ runs, without the user wiring any of it up and without anything the agent could 
 - Hooks include `SessionStart`; a hook's JSON output can carry `additionalContext` (added to the
   model's context) and `systemMessage` (shown to the user).
 
-Not verified yet (spike S12): whether `--settings` overrides a user's own `statusLine` (precedence),
-that hooks from `--plugin-dir` run in this version, and how often the status line refreshes (it is
-event-driven; there is no timer setting in this version).
+Spike S12 (docs/spikes.md) confirmed live: hooks from `--settings` and `--plugin-dir` run on
+`SessionStart`, `additionalContext` reaches the model, `systemMessage` reaches the user, and a
+`--settings` status line **replaces** the user's own. So item 2 below (wrap, never replace) is required,
+not a nicety. Refresh cadence is event-driven (no timer setting in this version).
 
 ## Proposed design
 

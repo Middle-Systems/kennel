@@ -20,6 +20,7 @@ Rancher Desktop** — those columns are explicitly *pending*.
 | S9 | done (Linux/Docker) | **GO, design change** | Single-file bind mounts go stale on atomic replace; mount the policy *directory*. |
 | S10 | done (Linux/Docker) | **GO, with requirements** | Cache volumes need the image to pre-create+chown the dir; Docker leaves root-owned placeholders in the repo unless `prepare` pre-creates them; a tmpfs cleanly hides the gateway state. |
 | S11 | **partial** (Windows/Docker Desktop, WSL2) | **GO** | LAN reach from a bridge only, low-port binds, and a live remote MCP server through kennel's proxy (filter, bypass refusal, token injection, read-only client config) all hold. Pending: Linux Docker Engine, `verify` check 13 live, ADR 0012 live. |
+| S12 | done (Claude Code 2.1.286, in the sandbox) | **GO, with a required design point** | `--settings` and `--plugin-dir` hooks fire on SessionStart; plugin `additionalContext` reaches the model; a `systemMessage` is shown to the user; a `--settings` status line renders and **replaces** the user's own, so kennel's must run the user's command and append to it (ADR 0013). |
 
 ## S1 — internal network isolation (`spikes/s1_internal_network.sh`, `s1b_host_reachability.sh`)
 
@@ -122,6 +123,16 @@ Added during M2. Linux/Docker only; Docker Desktop's file sharing may differ (S5
   the agent cannot write into it either (the tmpfs is root-owned `0755`). Nothing reaches the host.
 
 ## Pending spikes
+
+- **S12 (ADR 0013), Claude Code 2.1.286 in the kennel sandbox, 2026-12-15.** Fixtures in
+  `~/.cache/s12` (a plugin with a SessionStart hook, a settings file with a status line and a
+  SessionStart hook). Headless (`claude -p ... --settings F --plugin-dir D`): both SessionStart
+  hooks ran, and the plugin hook's `additionalContext` reached the model (it answered with the test
+  word only the hook supplied). Interactive (under `script`, with a user `statusLine` in
+  `~/.claude/settings.json` as well): the `--settings` status line was drawn and the user's was not
+  (its command ran, its output was never shown); the flag hook's `systemMessage` was shown on screen.
+  Consequence: kennel's status line must wrap the user's, never just set its own. Not measured:
+  refresh cadence (event-driven).
 
 - **S11 live, Windows / Docker Desktop (WSL2), 2026-12-14, commit 97a410a with a remote stub server
   (`test/e2e/fixtures/mcpstub` on the host, `remote:` + `auth:` + `tools: {deny: [gcode]}`):**
