@@ -1,6 +1,7 @@
 # 0013: Agent integration: status line, restart notices, sandbox context
 
-Status: proposed; spike S12 done (GO). Verified against Claude Code 2.1.286, the version
+Status: accepted; items 1, 2, 4 and 5 built (2026-12-15), item 3 built except the host-side update
+checks. Verified against Claude Code 2.1.286, the version
 kennel pins, by reading its CLI help and the documentation embedded in its binary.
 
 ## Goal
@@ -62,3 +63,20 @@ widen what the sandbox reaches (ADR 0011), so the worst an agent could do is hid
 
 `--settings` precedence against a user `statusLine`; `--plugin-dir` hooks firing on `SessionStart`;
 status-line refresh cadence; that the wrapper keeps `claude update`/`doctor` subcommands working.
+
+## As built (2026-12-15)
+
+- The kit (`internal/gen/templates/agentkit/`: `kennel-status`, the `claude` wrapper, settings,
+  plugin manifest and hook) is written into the generated Dockerfile as quoted heredocs, so the
+  files are root-owned in the image and nothing new is committed. The kit contains no backslash
+  (a test enforces it), so the Dockerfile frontend's escape handling cannot alter it.
+- `prepare` (and `init`, when a sandbox exists) writes `.kennel/state/agent/status.json`: the kennel
+  build, a hash of the generated Dockerfile, and the session briefing. The same two identities go
+  into `compose.env`; the agent records them at creation (`KENNEL_STARTED_KENNEL`,
+  `KENNEL_STARTED_IMAGE`). `kennel run` no longer adds `--mcp-config` itself; the wrapper does.
+- MCP changes are detected per session: the SessionStart hook records a hash of the MCP client
+  file, and the status line compares.
+- Verified live in the sandbox through the wrapper: the briefing reached the model, and the status
+  line drew `Opus 5.5  ⟳ kennel was updated: run kennel up on the host…`. Unit tests run the
+  scripts with sh and jq (`TestKennelStatus*`, `TestClaudeWrapper`).
+- Not built: the host-side checks for a newer Claude Code or kennel, and the image-age hint.

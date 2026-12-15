@@ -58,7 +58,8 @@ agent --sandbox--> mcpproxy-NAME --egress--> the one declared remote endpoint   
 - **Client configuration is not the boundary, so it is not `.mcp.json`.** kennel does not write
   the repository's `.mcp.json` (a user-owned, committed file: ADR 0006, and in volume mode it is
   writable by the agent anyway). It writes `.kennel/state/mcp/agent/mcp.json`, mounted read-only
-  at `/etc/kennel/mcp/mcp.json`, and `kennel run` passes it to Claude Code with `--mcp-config`,
+  at `/etc/kennel/mcp/mcp.json`, and Claude Code is started with it (`--mcp-config`; since ADR 0013 by
+  the `claude` wrapper in the image, so for every launch path, not only `kennel run`),
   which adds to the project's own servers. A rewritten client config could only point at things
   already on the sandbox network.
 - **Secrets are files, staged for the reader.** kennel never reads a secret on the host, and cannot

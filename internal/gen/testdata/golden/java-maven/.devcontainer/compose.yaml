@@ -1,4 +1,4 @@
-# kennel:generated sha256=7e0f933708bab62d6cb64a4e64223a3d9abb9be0d8cfc623aac18104bcb0f0b1
+# kennel:generated sha256=977b9d7df846dbde1a236810b416666a8a49e4097c482a3d22af911c49ebb4d7
 # Sandbox topology for java-maven (kennel docs: architecture.md).
 #
 #   agent   --sandbox (internal, host-isolated)-->  gateway  --egress-->  internet
@@ -107,6 +107,8 @@ services:
       ENABLE_CLAUDEAI_MCP_SERVERS: "false"
       HTTPS_PROXY: "http://gateway:3128"
       HTTP_PROXY: "http://gateway:3128"
+      KENNEL_STARTED_IMAGE: "${KENNEL_AGENT_IMAGE:-}"
+      KENNEL_STARTED_KENNEL: "${KENNEL_BUILD:-}"
       LANG: "C.UTF-8"
       NO_PROXY: "gateway,localhost,127.0.0.1"
       all_proxy: "http://gateway:3128"

@@ -10,6 +10,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/middle-systems/kennel/internal/gen"
+	"github.com/middle-systems/kennel/internal/prepare"
 	"github.com/middle-systems/kennel/internal/scaffold"
 )
 
@@ -107,6 +109,11 @@ func runInit(cmd *cobra.Command, g *globalFlags, f initFlags) error {
 	if !f.dryRun {
 		if _, err := plan.Apply(); err != nil {
 			return fmt.Errorf("%w\n  next: nothing was fully written; fix the problem and re-run `kennel init`", err)
+		}
+		// A sandbox that is already running learns now that its image definition changed, rather
+		// than at the next `prepare` (decisions/0013). Best effort: `up` writes it anyway.
+		if _, err := os.Stat(filepath.Join(plan.Root, filepath.FromSlash(gen.StateDirRel))); err == nil {
+			_, _, _ = prepare.RefreshAgentStatus(plan.Root, plan.Config)
 		}
 	}
 	if g.JSON {

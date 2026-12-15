@@ -113,6 +113,9 @@ type OverrideInputs struct {
 	// MCPClientDir is the host directory holding the agent's MCP client configuration, as a
 	// compose expression; empty when no MCP servers are declared.
 	MCPClientDir string
+	// AgentStatusDir is the host directory holding status.json for kennel-status, as a compose
+	// expression (decisions/0013).
+	AgentStatusDir string
 }
 
 // Override renders compose.override.yaml.
@@ -133,13 +136,14 @@ func Override(in OverrideInputs) (File, error) {
 	}
 	bind := c.Workspace.Mode == "bind"
 	view := struct {
-		Mounts    []Mount
-		Secrets   []SecretMount
-		HideState bool
-		StateRel  string
-		MCPClient string
-		MCPMounts []MCPServiceMounts
-	}{Secrets: secrets, HideState: bind, StateRel: StateDirRel}
+		Mounts      []Mount
+		Secrets     []SecretMount
+		HideState   bool
+		StateRel    string
+		MCPClient   string
+		MCPMounts   []MCPServiceMounts
+		AgentStatus string
+	}{Secrets: secrets, HideState: bind, StateRel: StateDirRel, AgentStatus: in.AgentStatusDir}
 	if len(c.MCP.Servers) > 0 {
 		mounts, err := mcpMounts(c, in.MCPSources)
 		if err != nil {
@@ -172,10 +176,15 @@ func ComposePath(p string) string {
 // EnvFile renders compose.env, the variables `docker compose --env-file` needs. Values are
 // single-quoted so compose does not interpolate `$` or split on spaces. gatewayImage should be a
 // digest reference in a release build.
-func EnvFile(uid, gid int, workspaceAbs, stateAbs, gatewayImage string, cpus float64) (File, error) {
+func EnvFile(uid, gid int, workspaceAbs, stateAbs, gatewayImage string, cpus float64, kennelBuild, agentImage string) (File, error) {
 	for _, v := range []string{workspaceAbs, stateAbs, gatewayImage} {
 		if strings.ContainsAny(v, "'\n\r\x00") {
 			return File{}, fmt.Errorf("value %q contains a quote or control character, which cannot be written to an env file safely", v)
+		}
+	}
+	for _, v := range []string{kennelBuild, agentImage} {
+		if strings.ContainsAny(v, "'\n\r\x00$ ") {
+			return File{}, fmt.Errorf("value %q cannot be written to an env file safely", v)
 		}
 	}
 	lines := []string{
@@ -185,6 +194,7 @@ func EnvFile(uid, gid int, workspaceAbs, stateAbs, gatewayImage string, cpus flo
 		fmt.Sprintf("KENNEL_UID=%d", uid),
 		"KENNEL_WORKSPACE='" + ComposePath(workspaceAbs) + "'",
 	}
+	lines = append(lines, "KENNEL_BUILD="+kennelBuild, "KENNEL_AGENT_IMAGE="+agentImage) // what a started agent records (decisions/0013)
 	if cpus > 0 {
 		// Docker refuses to create a container whose CPU limit exceeds the engine's CPUs, so a
 		// limit above that is clamped here (and reported by prepare) rather than failing `up`.

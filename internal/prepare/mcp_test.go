@@ -1,6 +1,7 @@
 package prepare
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -170,5 +171,42 @@ func TestCheckMCPUIDsRefusesYourUID(t *testing.T) {
 	// The default uid (61001) must be refused too if it happens to be yours.
 	if err := checkMCPUIDs(mcpOnlyConfig(t, ""), 61001); err == nil {
 		t.Error("a default server uid equal to yours must be refused")
+	}
+}
+
+// prepare tells the sandbox what it should be running (decisions/0013): status.json for
+// kennel-status, the same identities in compose.env for a container to record at start, and a
+// read-only mount of the status directory.
+func TestPrepareWritesAgentStatus(t *testing.T) {
+	root := initialised(t, "go-http")
+	secrets := t.TempDir()
+	withMCPConfig(t, root, secrets, false)
+	reinit(t, root)
+	if _, err := Run(Options{Root: root}); err != nil {
+		t.Fatal(err)
+	}
+	var st struct {
+		Kennel, AgentImage, Context string
+	}
+	b := read(t, root, ".kennel/state/agent/status.json")
+	if err := json.Unmarshal([]byte(b), &st); err != nil {
+		t.Fatal(err)
+	}
+	var raw map[string]string
+	_ = json.Unmarshal([]byte(b), &raw)
+	if raw["agent_image"] == "" || len(raw["agent_image"]) != 16 {
+		t.Errorf("agent_image: %q", raw["agent_image"])
+	}
+	for _, want := range []string{"inside kennel", "kennel allow <host>", `MCP server "printer" at http://printer:8080/mcp`, "Read-only by design"} {
+		if !strings.Contains(raw["context"], want) {
+			t.Errorf("context lacks %q:\n%s", want, raw["context"])
+		}
+	}
+	env := read(t, root, ".kennel/state/compose.env")
+	if !strings.Contains(env, "KENNEL_AGENT_IMAGE="+raw["agent_image"]) || !strings.Contains(env, "KENNEL_BUILD="+raw["kennel"]) {
+		t.Errorf("compose.env must carry the same identities:\n%s", env)
+	}
+	if ov := read(t, root, ".kennel/state/compose.override.yaml"); !strings.Contains(ov, `target: "/etc/kennel/status"`) {
+		t.Error("the status directory is not mounted into the agent")
 	}
 }

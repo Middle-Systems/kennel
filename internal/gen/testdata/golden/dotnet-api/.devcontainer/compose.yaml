@@ -1,4 +1,4 @@
-# kennel:generated sha256=8a2219ed643e58aae2035b82f584ef3b02cf117f13b383b92e7b1f492931a393
+# kennel:generated sha256=e98d4c0b9737b54af48bd7ef14bc3b149a2a397a9fae693db72ce0d308844f74
 # Sandbox topology for dotnet-api (kennel docs: architecture.md).
 #
 #   agent   --sandbox (internal, host-isolated)-->  gateway  --egress-->  internet
@@ -98,6 +98,8 @@ services:
       ENABLE_CLAUDEAI_MCP_SERVERS: "false"
       HTTPS_PROXY: "http://gateway:3128"
       HTTP_PROXY: "http://gateway:3128"
+      KENNEL_STARTED_IMAGE: "${KENNEL_AGENT_IMAGE:-}"
+      KENNEL_STARTED_KENNEL: "${KENNEL_BUILD:-}"
       LANG: "C.UTF-8"
       NO_PROXY: "gateway,localhost,127.0.0.1"
       all_proxy: "http://gateway:3128"

@@ -1,4 +1,4 @@
-# kennel:generated sha256=4a09583cd6ebc9314f6aed9f365efbb00da7fb54c0829dc80c2635e4e5a2b90a
+# kennel:generated sha256=948c89c109bd3c60856ec3d6b0888dde7a46000a5439aa20b25c7ef5ade802c0
 # Sandbox topology for polyglot (kennel docs: architecture.md).
 #
 #   agent   --sandbox (internal, host-isolated)-->  gateway  --egress-->  internet
@@ -118,6 +118,8 @@ services:
       GOTOOLCHAIN: "local"
       HTTPS_PROXY: "http://gateway:3128"
       HTTP_PROXY: "http://gateway:3128"
+      KENNEL_STARTED_IMAGE: "${KENNEL_AGENT_IMAGE:-}"
+      KENNEL_STARTED_KENNEL: "${KENNEL_BUILD:-}"
       LANG: "C.UTF-8"
       NO_PROXY: "gateway,localhost,127.0.0.1"
       NPM_CONFIG_FUND: "false"

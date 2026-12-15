@@ -1,4 +1,4 @@
-# kennel:generated sha256=ae369749b31eedbf72c147a1dae0fdcc6ccad0c737354e9216868c8aa89f8bce
+# kennel:generated sha256=c12475592e8ced3758fbb619d3c82748d9c4550b1257c6245a64ee12894e2fdb
 # Sandbox topology for python-flask (kennel docs: architecture.md).
 #
 #   agent   --sandbox (internal, host-isolated)-->  gateway  --egress-->  internet
@@ -111,6 +111,8 @@ services:
       ENABLE_CLAUDEAI_MCP_SERVERS: "false"
       HTTPS_PROXY: "http://gateway:3128"
       HTTP_PROXY: "http://gateway:3128"
+      KENNEL_STARTED_IMAGE: "${KENNEL_AGENT_IMAGE:-}"
+      KENNEL_STARTED_KENNEL: "${KENNEL_BUILD:-}"
       LANG: "C.UTF-8"
       NO_PROXY: "gateway,localhost,127.0.0.1"
       PYTHONPYCACHEPREFIX: "/home/dev/.cache/pycache"

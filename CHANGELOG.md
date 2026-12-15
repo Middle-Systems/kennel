@@ -8,6 +8,7 @@
 - `kennel up` now removes containers of services no longer in the compose file (`--remove-orphans`).
 - Go 1.26.12 (from 1.26.10): fixes GO-2026-7052, -7051, -7049 and -6859 in net/http, which govulncheck reports as reachable from the gateway and the MCP proxy.
 - `kennel version` shows the source commit for source builds too; `kennel up` refuses a gateway image built from a different commit than the CLI, and generated files this kennel would not generate (it used to warn and start anyway). Gateway failures show each log line once and diagnose an unwritable audit log for the project at hand.
+- Agent integration (ADR 0013): a `claude` wrapper in the image starts Claude Code with kennel's status line (your own status line kept, plus a context bar and restart notices), a session briefing for the model, and the project's MCP servers, for every launch path; `kennel-status` prints the same notices for any agent.
 - MCP servers can declare extra HTTP routes kennel's proxy forwards (uploads: `routes: [{path: /agent/files/, methods: [PUT], max_body: 150m}]`), streamed, bounded and audited; never the MCP path.
 - MCP remote servers over https can authenticate kennel with a client certificate (mutual TLS) and name the server certificate's host (`tls: {ca, client_cert, client_key, server_name}`, all secrets); the key stays in kennel's proxy. New guide: docs/mcp.md.
 - Every agent image now installs python3: `kennel verify` needs it for its probes, and Go-only (and other) projects failed every check without it.

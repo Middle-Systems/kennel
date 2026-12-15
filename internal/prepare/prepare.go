@@ -181,7 +181,12 @@ func Run(opts Options) (*Result, error) {
 	if err := res.writeMCPState(root, stateDir, cfg, uid, gid); err != nil {
 		return nil, err
 	}
-	oi := gen.OverrideInputs{Config: cfg, Mounts: res.Protected.Mounts, SecretSources: secretSources, MCPSources: mcpSources}
+	kennelBuild, agentImage, err := RefreshAgentStatus(root, cfg)
+	if err != nil {
+		return nil, err
+	}
+	oi := gen.OverrideInputs{Config: cfg, Mounts: res.Protected.Mounts, SecretSources: secretSources, MCPSources: mcpSources,
+		AgentStatusDir: data.StateEnv() + "/agent"}
 	if len(cfg.MCP.Servers) > 0 {
 		oi.MCPClientDir = data.StateEnv() + "/mcp/agent"
 	}
@@ -204,7 +209,7 @@ func Run(opts Options) (*Result, error) {
 		res.Warnings = append(res.Warnings, fmt.Sprintf("hardening.cpus is %g but the container engine has %d CPUs; using %d (raise the engine's CPU allocation, or lower hardening.cpus in .kennel/config.yaml)", cfg.Hardening.CPUs, opts.EngineCPUs, opts.EngineCPUs))
 	}
 	res.GatewayImage = image
-	env, err := gen.EnvFile(uid, gid, root, stateDir, image, clamp)
+	env, err := gen.EnvFile(uid, gid, root, stateDir, image, clamp, kennelBuild, agentImage)
 	if err != nil {
 		return nil, err
 	}

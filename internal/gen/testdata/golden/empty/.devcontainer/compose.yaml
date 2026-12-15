@@ -1,4 +1,4 @@
-# kennel:generated sha256=6670d66f50f5d986ea52f3059dc21c40ab7990eb18f3c14b48424888bf8be332
+# kennel:generated sha256=12845bfb7ce949c919ec30b4ac7f69486eda96161c7f6a9a8ffa48366aa112b3
 # Sandbox topology for empty (kennel docs: architecture.md).
 #
 #   agent   --sandbox (internal, host-isolated)-->  gateway  --egress-->  internet
@@ -94,6 +94,8 @@ services:
       ENABLE_CLAUDEAI_MCP_SERVERS: "false"
       HTTPS_PROXY: "http://gateway:3128"
       HTTP_PROXY: "http://gateway:3128"
+      KENNEL_STARTED_IMAGE: "${KENNEL_AGENT_IMAGE:-}"
+      KENNEL_STARTED_KENNEL: "${KENNEL_BUILD:-}"
       LANG: "C.UTF-8"
       NO_PROXY: "gateway,localhost,127.0.0.1"
       all_proxy: "http://gateway:3128"

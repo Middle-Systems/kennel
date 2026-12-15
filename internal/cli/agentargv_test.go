@@ -7,22 +7,13 @@ import (
 	"github.com/middle-systems/kennel/internal/config"
 )
 
-func TestAgentArgvAddsMCPConfigForClaudeOnly(t *testing.T) {
+// kennel run passes agent.command and the user's arguments, nothing else: kennel's MCP servers,
+// status line and session context come from the `claude` wrapper in the image (decisions/0013), so
+// they also apply when Claude Code is started some other way.
+func TestAgentArgvIsCommandPlusArguments(t *testing.T) {
 	c := config.Default()
-	if got := agentArgv(c, []string{"-p", "hi"}); !reflect.DeepEqual(got, []string{"claude", "-p", "hi"}) {
-		t.Errorf("no MCP servers: %v", got)
-	}
 	c.MCP.Servers = []config.MCPServer{{Name: "printer", Remote: "http://10.0.0.1/mcp"}}
-	want := []string{"claude", "--mcp-config", "/etc/kennel/mcp/mcp.json", "-p", "hi"}
-	if got := agentArgv(c, []string{"-p", "hi"}); !reflect.DeepEqual(got, want) {
-		t.Errorf("with MCP servers: got %v, want %v", got, want)
-	}
-	c.Agent.Command = []string{"bash"}
-	if got := agentArgv(c, nil); !reflect.DeepEqual(got, []string{"bash"}) {
-		t.Errorf("a non-claude command must be left alone: %v", got)
-	}
-	c.Agent.Command, c.Agent.Preset = []string{"claude"}, "none"
-	if got := agentArgv(c, nil); !reflect.DeepEqual(got, []string{"claude"}) {
-		t.Errorf("preset none must be left alone: %v", got)
+	if got := agentArgv(c, []string{"-p", "hi"}); !reflect.DeepEqual(got, []string{"claude", "-p", "hi"}) {
+		t.Errorf("got %v", got)
 	}
 }

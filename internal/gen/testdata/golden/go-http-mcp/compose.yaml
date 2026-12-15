@@ -1,4 +1,4 @@
-# kennel:generated sha256=976737969620c74be57662e3f5a74c44df871bde1dd714f4b188e6641f0f1a51
+# kennel:generated sha256=0b3e17e8c0f6c2a701e4a39858bb272dad5bbca594980261ffe0764379dbe447
 # Sandbox topology for go-http (kennel docs: architecture.md).
 #
 #   agent   --sandbox (internal, host-isolated)-->  gateway  --egress-->  internet
@@ -118,6 +118,8 @@ services:
       GOTOOLCHAIN: "local"
       HTTPS_PROXY: "http://gateway:3128"
       HTTP_PROXY: "http://gateway:3128"
+      KENNEL_STARTED_IMAGE: "${KENNEL_AGENT_IMAGE:-}"
+      KENNEL_STARTED_KENNEL: "${KENNEL_BUILD:-}"
       LANG: "C.UTF-8"
       NO_PROXY: "gateway,localhost,127.0.0.1,printer,printer-remote"
       all_proxy: "http://gateway:3128"

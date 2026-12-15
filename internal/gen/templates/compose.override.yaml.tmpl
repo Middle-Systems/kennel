@@ -1,9 +1,9 @@
 # Per-session additions to compose.yaml, written by `kennel prepare`. Not committed.
 # Protected paths are mounted read-only over the writable workspace; each parent directory is
 # pinned as its own mount point so it cannot be renamed away and replaced (kennel docs: decisions/0002).
-{{- if or .Mounts .Secrets .MCPClient .MCPMounts}}
+{{- if or .Mounts .Secrets .MCPClient .MCPMounts .AgentStatus}}
 services:
-{{- if or .Mounts .Secrets .MCPClient}}
+{{- if or .Mounts .Secrets .MCPClient .AgentStatus}}
   agent:
     volumes:
 {{- range .Mounts}}
@@ -30,6 +30,16 @@ services:
       - type: bind
         source: {{.MCPClient | q}}
         target: "/etc/kennel/mcp"
+        read_only: true
+        bind:
+          create_host_path: false
+{{- end}}
+{{- if .AgentStatus}}
+      # What the host says about this sandbox now (kennel-status compares it with what this container
+      # started with: decisions/0013). Read-only; a directory, so rewrites are seen.
+      - type: bind
+        source: {{.AgentStatus | q}}
+        target: "/etc/kennel/status"
         read_only: true
         bind:
           create_host_path: false

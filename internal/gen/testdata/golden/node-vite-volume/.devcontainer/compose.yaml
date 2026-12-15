@@ -1,4 +1,4 @@
-# kennel:generated sha256=e8d6ebbaeee9c29a0ff8c14761c8a2ee995e10b6b91f15a1dbfc5b5b95c7a51e
+# kennel:generated sha256=ac381e455bf1d993cdb00d1d75a4507b21b16f5662fc6943e061c7de3eecb5fe
 # Sandbox topology for node-vite (kennel docs: architecture.md).
 #
 #   agent   --sandbox (internal, host-isolated)-->  gateway  --egress-->  internet
@@ -108,6 +108,8 @@ services:
       ENABLE_CLAUDEAI_MCP_SERVERS: "false"
       HTTPS_PROXY: "http://gateway:3128"
       HTTP_PROXY: "http://gateway:3128"
+      KENNEL_STARTED_IMAGE: "${KENNEL_AGENT_IMAGE:-}"
+      KENNEL_STARTED_KENNEL: "${KENNEL_BUILD:-}"
       LANG: "C.UTF-8"
       NO_PROXY: "gateway,localhost,127.0.0.1"
       NPM_CONFIG_FUND: "false"

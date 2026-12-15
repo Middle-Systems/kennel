@@ -66,6 +66,9 @@ type Data struct {
 	Env         []KV // agent environment, sorted by key
 	ImageName   string
 
+	// AgentKit is baked into the agent image (decisions/0013).
+	AgentKit []KitFile
+
 	// MCP servers, sorted by name.
 	MCP []MCPView
 
@@ -138,6 +141,11 @@ func NewData(in Inputs) (*Data, error) {
 	sort.Slice(d.Secrets, func(i, j int) bool { return d.Secrets[i].Name < d.Secrets[j].Name })
 	d.SecretsEnv = secretsEnv(d.Secrets)
 	d.MCP = mcpViews(c)
+	kit, err := agentKit(d.Claude)
+	if err != nil {
+		return nil, err
+	}
+	d.AgentKit = kit
 	d.Env = agentEnv(d)
 	d.Hints = in.Plan.BindHints
 	return d, nil
@@ -322,6 +330,10 @@ func agentEnv(d *Data) []KV {
 	if d.SecretsEnv != "" {
 		env["KENNEL_SECRETS_ENV"] = d.SecretsEnv
 	}
+	// What this container started with, frozen at creation (compose.env, written by `prepare`):
+	// kennel-status compares them with the host's current status.json (decisions/0013).
+	env["KENNEL_STARTED_KENNEL"] = "${KENNEL_BUILD:-}"
+	env["KENNEL_STARTED_IMAGE"] = "${KENNEL_AGENT_IMAGE:-}"
 	for k, v := range c.Agent.Env { // validated: cannot override anything set above
 		env[k] = v
 	}

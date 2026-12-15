@@ -1,4 +1,4 @@
-# kennel:generated sha256=f136cce163a390a1583d5ee24a7680be1d3492e7d063ada10d3562357e611f2b
+# kennel:generated sha256=62c87b1e36b380e4283e8cc0ad013eec70f6f3f57789dffb43cc95f0690e8e70
 # Sandbox topology for rust-axum (kennel docs: architecture.md).
 #
 #   agent   --sandbox (internal, host-isolated)-->  gateway  --egress-->  internet
@@ -95,6 +95,8 @@ services:
       ENABLE_CLAUDEAI_MCP_SERVERS: "false"
       HTTPS_PROXY: "http://gateway:3128"
       HTTP_PROXY: "http://gateway:3128"
+      KENNEL_STARTED_IMAGE: "${KENNEL_AGENT_IMAGE:-}"
+      KENNEL_STARTED_KENNEL: "${KENNEL_BUILD:-}"
       LANG: "C.UTF-8"
       NO_PROXY: "gateway,localhost,127.0.0.1"
       all_proxy: "http://gateway:3128"

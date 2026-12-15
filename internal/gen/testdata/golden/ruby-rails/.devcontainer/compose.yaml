@@ -1,4 +1,4 @@
-# kennel:generated sha256=80e2c33ed6bb977788817598ff603ca1c4a02382eaab594fe416a6a773eb9a27
+# kennel:generated sha256=215e06267bf80ec4929497119f320c2763d9fa424d17e8c203477399f7e5864a
 # Sandbox topology for ruby-rails (kennel docs: architecture.md).
 #
 #   agent   --sandbox (internal, host-isolated)-->  gateway  --egress-->  internet
@@ -106,6 +106,8 @@ services:
       ENABLE_CLAUDEAI_MCP_SERVERS: "false"
       HTTPS_PROXY: "http://gateway:3128"
       HTTP_PROXY: "http://gateway:3128"
+      KENNEL_STARTED_IMAGE: "${KENNEL_AGENT_IMAGE:-}"
+      KENNEL_STARTED_KENNEL: "${KENNEL_BUILD:-}"
       LANG: "C.UTF-8"
       NO_PROXY: "gateway,localhost,127.0.0.1"
       all_proxy: "http://gateway:3128"
