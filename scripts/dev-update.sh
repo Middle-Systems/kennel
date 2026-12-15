@@ -18,10 +18,17 @@ cd "$repo"
 head="$(git rev-parse --short=7 HEAD)"
 step "kennel source: $repo at $head"
 
-step "building the kennel CLI (go install)"
-go install ./cmd/kennel
-bin="$(go env GOPATH)/bin/kennel"
-[ -x "$bin.exe" ] && bin="$bin.exe"
+step "building the kennel CLI"
+bin="$(go env GOPATH)/bin/kennel$(go env GOEXE)"
+mkdir -p "$(dirname "$bin")"
+# Build beside it, then swap: Windows cannot overwrite a running kennel.exe (a `kennel run` session
+# holds it open), but it can rename it.
+go build -o "$bin.new" ./cmd/kennel
+if [ -e "$bin" ]; then
+  rm -f "$bin.old" 2>/dev/null || true
+  mv -f "$bin" "$bin.old"
+fi
+mv -f "$bin.new" "$bin"
 "$bin" version
 "$bin" version | grep -q "commit $head" || fail "$bin does not report commit $head"
 onpath="$(command -v kennel || true)"
