@@ -148,7 +148,7 @@ func Override(in OverrideInputs) (File, error) {
 		AgentStatus   string
 		ClaudeManaged string
 	}{Secrets: secrets, HideState: bind, StateRel: StateDirRel, AgentStatus: in.AgentStatusDir, ClaudeManaged: in.ClaudeManagedDir}
-	if len(c.MCP.Servers) > 0 {
+	if len(c.Servers()) > 0 {
 		mounts, err := mcpMounts(c, in.MCPSources)
 		if err != nil {
 			return File{}, err

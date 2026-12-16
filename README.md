@@ -41,6 +41,9 @@ container the agent cannot modify. See `PROJECT_SPEC.md` for scope and milestone
   `host:port` targets you declare, LAN addresses included. A server that already runs elsewhere
   (`remote:`) gets a forwarder pinned to its one URL, which adds the auth token so the agent
   never holds it (or a client certificate, for mutual TLS). Guide: docs/mcp.md.
+- **A browser** (`browser: {ports: [5173]}`, ADR 0015): Chromium with Playwright MCP in its own
+  container, driven by the agent through kennel's audit proxy, opening only the listed ports of the
+  agent's own dev servers (WebGL works, by software rendering), with no route to anything else.
 - A 3 MB `FROM scratch` gateway image (`make gateway-image`).
 - End-to-end tests that build the real topology and attack it from the agent container (`make e2e`).
 

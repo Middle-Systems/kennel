@@ -192,6 +192,27 @@ func Committed(in Inputs, seedPresets []string) ([]File, error) {
 			add(dir+"/agent/claude/package.json", Verbatim, 0o644, "", pkg)
 		}
 	}
+	if d.Cfg.Browser != nil {
+		body, err := render("browser.Dockerfile.tmpl", d)
+		if err != nil {
+			return nil, err
+		}
+		add(dir+"/browser/Dockerfile", Generated, 0o644, "#", body)
+		pkg, lock := pins.BrowserLock()
+		add(dir+"/browser/package.json", Verbatim, 0o644, "", string(pkg))
+		add(dir+"/browser/package-lock.json", Verbatim, 0o644, "", string(lock))
+		for _, f := range []struct{ name, comment string }{{"relay.mjs", "//"}, {"config.json", ""}} {
+			b, err := templatesFS.ReadFile("templates/browser/" + f.name)
+			if err != nil {
+				return nil, err
+			}
+			if f.comment == "" {
+				add(dir+"/browser/"+f.name, Verbatim, 0o644, "", string(b))
+			} else {
+				add(dir+"/browser/"+f.name, Generated, 0o644, f.comment, string(b))
+			}
+		}
+	}
 	sort.SliceStable(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	return files, nil
 }

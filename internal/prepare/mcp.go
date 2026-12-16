@@ -29,8 +29,11 @@ type MCPServer struct {
 // MCPSummary describes the declared servers in config order.
 func MCPSummary(c *config.Config) []MCPServer {
 	var out []MCPServer
-	for _, s := range c.MCP.Servers {
+	for _, s := range c.Servers() {
 		m := MCPServer{Name: s.Name, URL: s.URL(), Mode: "local", Image: s.Image, Reach: []string{}, Tools: "all tools"}
+		if s.Builtin == config.BrowserName {
+			m.Mode, m.Image = "browser", "built by kennel (decisions/0015)"
+		}
 		if s.IsRemote() {
 			m.Mode, m.Image, m.Remote = "remote", "", s.Remote
 		}
@@ -103,10 +106,10 @@ func (r *Result) writeMCPState(root, stateDir string, cfg *config.Config, uid, g
 
 	// Stale servers: a directory under state/mcp that is neither declared nor the agent's.
 	keep := map[string]bool{}
-	for _, s := range cfg.MCP.Servers {
+	for _, s := range cfg.Servers() {
 		keep[s.Name] = true
 	}
-	if len(cfg.MCP.Servers) > 0 {
+	if len(cfg.Servers()) > 0 {
 		keep["agent"] = true
 	}
 	mcpDir := filepath.Join(stateDir, "mcp")
@@ -133,7 +136,7 @@ func (r *Result) writeMCPState(root, stateDir string, cfg *config.Config, uid, g
 		}
 		r.Notes = append(r.Notes, fmt.Sprintf("MCP server %q is no longer declared: its configuration was removed (its audit logs are kept in its Docker volume)", n))
 	}
-	if len(cfg.MCP.Servers) > 0 && cfg.Agent.Preset != "claude" {
+	if len(cfg.Servers()) > 0 && cfg.Agent.Preset != "claude" {
 		r.Warnings = append(r.Warnings, fmt.Sprintf("mcp.servers: agent.preset is %q, so kennel does not pass the MCP servers to the agent; point your agent at %s (read-only in the container)", cfg.Agent.Preset, gen.MCPClientFile))
 	}
 	return nil

@@ -71,7 +71,15 @@ func agentContext(cfg *config.Config) string {
 	} else {
 		fmt.Fprintf(&b, "- Read-only by design (writes fail): %s.\n", strings.Join(cfg.ProtectedSet(), ", "))
 	}
-	for _, s := range cfg.MCP.Servers {
+	for _, s := range cfg.Servers() {
+		if s.Builtin == config.BrowserName {
+			var urls []string
+			for _, e := range s.Egress {
+				urls = append(urls, "http://localhost:"+strings.TrimPrefix(e.Target, "agent:"))
+			}
+			fmt.Fprintf(&b, "- A browser (Chromium; WebGL works, by software rendering) is the MCP server %q at %s: screenshots, clicks, page checks. It opens %s, which are your own dev servers in this container (they must listen on all interfaces, e.g. `vite --host`), and reaches nothing else: no internet, no host. Use it rather than installing a browser.\n", s.Name, s.URL(), strings.Join(urls, ", "))
+			continue
+		}
 		fmt.Fprintf(&b, "- MCP server %q at %s, through kennel's proxy (calls are audited", s.Name, s.URL())
 		if len(s.Tools.Allow) > 0 || len(s.Tools.Deny) > 0 {
 			b.WriteString("; some tools are blocked by policy")

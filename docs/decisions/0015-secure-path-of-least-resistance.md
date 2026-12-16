@@ -1,7 +1,8 @@
 # 0015: The secure path is the path of least resistance; capabilities are kennel's, not the agent's
 
 Status: accepted. Items 1 and 2 built (2026-12-15), item 3 built after spike S14 passed (2026-12-16);
-item 4 designed (spike S15 first); item 5 proposed.
+item 4 built after spike S15 passed (2026-12-16; not yet run live as a kennel sandbox); item 5
+proposed.
 
 ## Context
 
@@ -69,7 +70,7 @@ Two facts made the gap concrete:
    override mounts the directory read-only at `/etc/claude-code`; `verify` check 13 reads it in the
    agent and requires exactly the declared URLs, and check 8 that nothing under it is writable.
 
-4. **A browser is a kennel capability** (proposed; spike S15). First user: partsmith's viewer (React,
+4. **A browser is a kennel capability** (built; spike S15). First user: partsmith's viewer (React,
    react-three-fiber) on the agent's port 5173, which the agent must screenshot, click through, and
    check that the 3D model and G-code preview draw. It loads nothing from outside.
 
@@ -109,6 +110,19 @@ Two facts made the gap concrete:
 
    Spike S15 (2026-12-16) confirmed every point above on Docker Desktop, including that a service on
    the host's 127.0.0.1 is unreachable from the browser while an ordinary container reaches it.
+
+   **How it is built.** The browser is an MCP server kennel declares itself (`Config.Servers()`
+   adds it to the declared ones; validation still sees only what the user wrote), so it gets the
+   ADR 0011 machinery unchanged: `mcpproxy-browser` (audit, tool filter), the managed allowlist
+   entry, `verify` check 13, its own internal network. What differs: the image is built by `kennel
+   up` from `.devcontainer/browser/` (generated: Dockerfile on the pinned Node image, the embedded
+   lockfile, the relay, Chromium's launch flags); its forwarder `mcpegress-browser` joins `sandbox`
+   instead of the egress bridge, to dial `agent:<port>` (it listens only on `mcp-browser`, where its
+   names are aliases); it runs as uid 61000, the base of the MCP range that no declared server gets,
+   so enabling it renumbers nothing; `/tmp` is 1g. `browser` is a reserved MCP server name, and
+   `browser:` is project-only, like `mcp:`. The agent's briefing names it and says to use it rather
+   than install a browser. Not yet tested: more than one port (Playwright MCP's `--allowed-origins`
+   list separator), and a live `kennel up` + `verify` with it.
 
    **Later: pages that need outside assets** get the browser's own gateway with its own policy
    (`browser.allow`), so a font host or CDN allowed for the browser grants the agent nothing. Once

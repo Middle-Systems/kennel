@@ -45,8 +45,10 @@ type Config struct {
 	Secrets        []Secret `yaml:"secrets,omitempty" json:"secrets"`
 	Git            Git      `yaml:"git,omitempty" json:"git"`
 	// MCP declares MCP servers the agent may use, each in its own containers (ADR 0011).
-	MCP    MCP    `yaml:"mcp,omitempty" json:"mcp"`
-	Unsafe Unsafe `yaml:"unsafe,omitempty" json:"unsafe"`
+	MCP MCP `yaml:"mcp,omitempty" json:"mcp"`
+	// Browser is the browser capability (decisions/0015); nil when off.
+	Browser *Browser `yaml:"browser,omitempty" json:"browser,omitempty"`
+	Unsafe  Unsafe   `yaml:"unsafe,omitempty" json:"unsafe"`
 }
 
 // Agent configures the coding agent.
@@ -167,6 +169,9 @@ type MCPServer struct {
 	// Routes are extra HTTP endpoints of the server kennel's proxy forwards (uploads, say). Not MCP:
 	// the tool filter does not apply; every request is audited and its body bounded.
 	Routes []MCPRoute `yaml:"routes,omitempty" json:"routes"`
+
+	// Builtin names a server kennel declares itself (only BrowserName); never set from a file.
+	Builtin string `yaml:"-" json:"-"`
 }
 
 // IsRemote reports mode B.

@@ -249,7 +249,7 @@ func (h *heldProc) Close() error {
 func mcpVerify(c *config.Config) ([]verify.MCPServer, func() ([][]byte, error)) {
 	var servers []verify.MCPServer
 	var files []string
-	for _, s := range c.MCP.Servers {
+	for _, s := range c.Servers() {
 		v := verify.MCPServer{Name: s.Name, Port: s.ProxyPort(), Path: s.EndpointPath()}
 		if s.IsRemote() {
 			if u, err := url.Parse(s.Remote); err == nil {
@@ -263,7 +263,10 @@ func mcpVerify(c *config.Config) ([]verify.MCPServer, func() ([][]byte, error)) 
 			v.Hidden = append(v.Hidden, "mcp-"+s.Name, "mcpegress-"+s.Name)
 			for _, e := range s.Egress {
 				v.Hidden = append(v.Hidden, e.Name)
-				v.Direct = append(v.Direct, e.Target)
+				// The browser's targets are the agent's own ports (decisions/0015).
+				if s.Builtin != config.BrowserName {
+					v.Direct = append(v.Direct, e.Target)
+				}
 			}
 		}
 		for _, sec := range s.Secrets {

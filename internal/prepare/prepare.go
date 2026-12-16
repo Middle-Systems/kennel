@@ -193,7 +193,7 @@ func Run(opts Options) (*Result, error) {
 		}
 		oi.ClaudeManagedDir = data.StateEnv() + "/claude-code"
 	}
-	if len(cfg.MCP.Servers) > 0 {
+	if len(cfg.Servers()) > 0 {
 		oi.MCPClientDir = data.StateEnv() + "/mcp/agent"
 	}
 	override, err := gen.Override(oi)
@@ -548,7 +548,7 @@ func resolveSecrets(cfg *config.Config) (map[string]string, []string, error) {
 func resolveMCPSources(cfg *config.Config) (map[string]string, []string, error) {
 	out := map[string]string{}
 	var warns []string
-	for _, s := range cfg.MCP.Servers {
+	for _, s := range cfg.Servers() {
 		for _, sec := range s.Secrets {
 			p, warn, err := resolveFile(fmt.Sprintf("mcp server %q: secret %q", s.Name, sec.Name), sec.SourceFile, true)
 			if err != nil {

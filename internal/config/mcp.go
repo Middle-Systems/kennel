@@ -31,7 +31,7 @@ var (
 	mcpNameRe   = regexp.MustCompile(`^[a-z][a-z0-9-]{0,30}$`)
 	mcpToolRe   = regexp.MustCompile(`^[A-Za-z0-9_.:/-]{1,128}$`)
 	headerRe    = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
-	reservedMCP = map[string]bool{"agent": true, "gateway": true, "localhost": true}
+	reservedMCP = map[string]bool{"agent": true, "gateway": true, "localhost": true, BrowserName: true}
 )
 
 // EndpointPath is the path the agent uses: Path (default /mcp) for a local server, the remote
@@ -463,6 +463,9 @@ func (c *Config) MCPServerIDs() map[string][2]int {
 			}
 			out[n] = [2]int{uid, gid}
 		}
+	}
+	if c.Browser != nil {
+		out[BrowserName] = [2]int{BrowserUID, BrowserUID}
 	}
 	return out
 }

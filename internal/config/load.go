@@ -77,6 +77,12 @@ var (
 			"path": {}, "methods": {Kind: strictyaml.ScalarList}, "max_body": {},
 		}}},
 	}}
+	browserSchema = &strictyaml.Schema{Keys: map[string]strictyaml.Field{
+		"ports": {Kind: strictyaml.ScalarList}, "memory": {},
+		"tools": {Kind: strictyaml.Object, Sub: &strictyaml.Schema{Keys: map[string]strictyaml.Field{
+			"allow": {Kind: strictyaml.ScalarList}, "deny": {Kind: strictyaml.ScalarList},
+		}}},
+	}}
 	mcpSchema = &strictyaml.Schema{Keys: map[string]strictyaml.Field{
 		"servers": {Kind: strictyaml.ObjectList, Sub: mcpServerSchema},
 	}}
@@ -92,13 +98,14 @@ var (
 		"secrets":         {Kind: strictyaml.ObjectList, Sub: secretSchema},
 		"git":             {Kind: strictyaml.Object, Sub: gitSchema},
 		"mcp":             {Kind: strictyaml.Object, Sub: mcpSchema},
+		"browser":         {Kind: strictyaml.Object, Sub: browserSchema},
 		"unsafe":          {Kind: strictyaml.Object, Sub: unsafeSchema},
 	}}
 
 	// Keys a user-global file may not set. Relaxations and credentials must be visible in the
 	// committed project file, where a reviewer sees them; project identity and ports are
 	// per-repository by nature.
-	projectOnlyKeys = []string{"unsafe", "secrets", "mcp", "project", "ports", "stacks", "devcontainer"}
+	projectOnlyKeys = []string{"unsafe", "secrets", "mcp", "browser", "project", "ports", "stacks", "devcontainer"}
 )
 
 // Parse reads one config file and applies it OVER base, returning a new Config (base is not
@@ -144,6 +151,13 @@ func clone(c *Config) (*Config, error) {
 	cp.Unsafe.Unprotect = append([]string(nil), c.Unsafe.Unprotect...)
 	cp.Unsafe.CapAdd = append([]string(nil), c.Unsafe.CapAdd...)
 	cp.MCP.Servers = cloneMCPServers(c.MCP.Servers)
+	if c.Browser != nil {
+		b := *c.Browser
+		b.Ports = append([]int(nil), b.Ports...)
+		b.Tools.Allow = append([]string(nil), b.Tools.Allow...)
+		b.Tools.Deny = append([]string(nil), b.Tools.Deny...)
+		cp.Browser = &b
+	}
 	if c.Agent.Env != nil {
 		cp.Agent.Env = make(map[string]string, len(c.Agent.Env))
 		for k, v := range c.Agent.Env {

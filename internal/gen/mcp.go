@@ -28,7 +28,7 @@ const MCPClientDirRel = MCPStateRel + "/agent"
 // MCPStateFiles renders the per-session MCP files: each server's proxy (and egress) config and the
 // agent's MCP client configuration. None holds a secret value, only in-container paths.
 func MCPStateFiles(c *config.Config) ([]File, error) {
-	if len(c.MCP.Servers) == 0 {
+	if len(c.Servers()) == 0 {
 		return nil, nil
 	}
 	var files []File
@@ -45,7 +45,7 @@ func MCPStateFiles(c *config.Config) ([]File, error) {
 		URL  string `json:"url"`
 	}
 	client := map[string]clientEntry{}
-	for _, s := range c.MCP.Servers {
+	for _, s := range c.Servers() {
 		p := mcpgw.ProxyConfig{
 			Version: mcpgw.Version,
 			Name:    s.Name,
@@ -117,7 +117,7 @@ type MCPServiceMounts struct {
 // (ADR 0011). sources is keyed "<server>/<secret>" and "<server>/ca_file", with ~ expanded.
 func mcpMounts(c *config.Config, sources map[string]string) ([]MCPServiceMounts, error) {
 	var out []MCPServiceMounts
-	for _, s := range c.MCP.Servers {
+	for _, s := range c.Servers() {
 		m := MCPServiceMounts{Service: "mcpsecrets-" + s.Name}
 		for _, sec := range s.Secrets {
 			src, ok := sources[s.Name+"/"+sec.Name]
@@ -157,7 +157,7 @@ const (
 // mean "any server".
 func ClaudeManagedURLs(c *config.Config) []string {
 	urls := []string{}
-	for _, s := range c.MCP.Servers {
+	for _, s := range c.Servers() {
 		urls = append(urls, s.URL())
 	}
 	sort.Strings(urls)

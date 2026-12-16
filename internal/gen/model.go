@@ -140,7 +140,7 @@ func NewData(in Inputs) (*Data, error) {
 	d.Secrets = append([]config.Secret(nil), c.Secrets...)
 	sort.Slice(d.Secrets, func(i, j int) bool { return d.Secrets[i].Name < d.Secrets[j].Name })
 	d.SecretsEnv = secretsEnv(d.Secrets)
-	d.MCP = mcpViews(c)
+	d.MCP = mcpViews(c, project)
 	kit, err := agentKit(d.Claude)
 	if err != nil {
 		return nil, err
@@ -374,6 +374,14 @@ type MCPView struct {
 	// by StageUID:StageGID (the server for a local server, kennel's proxy for a remote one).
 	Staged             bool
 	StageUID, StageGID int
+	// Build is the build context of a server image kennel builds itself (the browser), relative to
+	// the compose file; empty for a pulled image.
+	Build string
+	// EgressNet is the network the egress forwarder reaches its targets on: the shared egress bridge,
+	// or for the browser the sandbox network, where its only targets are the agent's ports.
+	EgressNet string
+	// Tmp is the size of the server's /tmp tmpfs.
+	Tmp string
 }
 
 // SecretsService stages the server's secrets; SecretsVolume holds them.
@@ -394,11 +402,15 @@ func (m MCPView) EgressService() string { return "mcpegress-" + m.Name }
 // Network is the server's own internal network.
 func (m MCPView) Network() string { return "mcp-" + m.Name }
 
-func mcpViews(c *config.Config) []MCPView {
+func mcpViews(c *config.Config, project string) []MCPView {
 	ids := c.MCPServerIDs()
 	var out []MCPView
-	for _, s := range c.MCP.Servers {
-		v := MCPView{Name: s.Name, Remote: s.IsRemote(), Image: s.Image, Port: s.ProxyPort(), URL: s.URL(), Memory: s.EffectiveMemory(), Pids: s.EffectivePids()}
+	for _, s := range c.Servers() {
+		v := MCPView{Name: s.Name, Remote: s.IsRemote(), Image: s.Image, Port: s.ProxyPort(), URL: s.URL(), Memory: s.EffectiveMemory(), Pids: s.EffectivePids(),
+			EgressNet: "egress", Tmp: "256m"}
+		if s.Builtin == config.BrowserName {
+			v.Image, v.Build, v.EgressNet, v.Tmp = BrowserImage(project), "./browser", "sandbox", "1g"
+		}
 		v.Staged = len(s.Secrets) > 0 || s.CAFile != ""
 		v.StageUID, v.StageGID = config.KennelUID, config.KennelUID
 		if id, ok := ids[s.Name]; ok {
@@ -438,6 +450,42 @@ func sortedKV(m map[string]string) []KV {
 		out = append(out, KV{k, m[k]})
 	}
 	return out
+}
+
+// BrowserImage is the tag `kennel up` builds the browser image as.
+func BrowserImage(project string) string { return "kennel-" + project + "-browser:local" }
+
+// BrowserName, BrowserPort, BrowserForwards and BrowserOrigins feed browser.Dockerfile.tmpl.
+func (d *Data) BrowserName() string { return config.BrowserName }
+
+// BrowserPort is the port Playwright MCP listens on.
+func (d *Data) BrowserPort() int { return config.BrowserPort }
+
+// BrowserForwards is "port=forward-name,..." for the relay.
+func (d *Data) BrowserForwards() string {
+	var out []string
+	for _, p := range d.browserPorts() {
+		out = append(out, fmt.Sprintf("%d=%s", p, config.BrowserForwardName(p)))
+	}
+	return strings.Join(out, ",")
+}
+
+// BrowserOrigins is Playwright MCP's --allowed-origins: the agent's ports on localhost.
+func (d *Data) BrowserOrigins() string {
+	var out []string
+	for _, p := range d.browserPorts() {
+		out = append(out, fmt.Sprintf("http://localhost:%d", p))
+	}
+	return strings.Join(out, ";")
+}
+
+func (d *Data) browserPorts() []int {
+	if d.Cfg.Browser == nil {
+		return nil
+	}
+	p := append([]int(nil), d.Cfg.Browser.Ports...)
+	sort.Ints(p)
+	return p
 }
 
 // KennelUser is the compose `user:` of kennel's own containers (gateway, MCP proxies, forwarders).

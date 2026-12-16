@@ -47,9 +47,16 @@ devcontainer:
 # The server inside the sandbox must listen on 0.0.0.0, not localhost.
 ports: {{.PortsYAML}}
 
+# A browser the agent can drive (screenshots, clicks, WebGL by software rendering) that opens
+# these ports of the agent's own dev servers as http://localhost:<port> and reaches nothing else:
+# no internet, no host. Built by `kennel up`; the dev server must listen on 0.0.0.0, as for ports.
+# Prefer this to a browser in agent.apt_packages (kennel docs: decisions/0015).
+# browser:
+#   ports: [5173]
+
 hardening:
   readonly_rootfs: {{.Cfg.Hardening.ReadonlyRootfs}}
-  # e.g. "runsc" for gVisor, if installed.
+  # e.g. "runsc" for gVisor, if the engine has it (Linux; Docker Desktop cannot: decisions/0014).
   runtime: {{.Cfg.Hardening.Runtime | q}}
   pids_limit: {{.Cfg.Hardening.PidsLimit}}
   memory: {{.Cfg.Hardening.Memory | q}}

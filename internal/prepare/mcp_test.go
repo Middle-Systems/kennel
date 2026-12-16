@@ -271,3 +271,42 @@ func TestPrepareLocksClaudeCodeToTheDeclaredMCPServers(t *testing.T) {
 		}
 	}
 }
+
+func TestPrepareWithTheBrowser(t *testing.T) {
+	root := initialised(t, "go-http")
+	cfgPath := filepath.Join(root, ".kennel", "config.yaml")
+	b, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfgPath, append(b, []byte("\nbrowser:\n  ports: [5173]\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reinit(t, root)
+	if _, err := Run(Options{Root: root}); err != nil {
+		t.Fatal(err)
+	}
+	var st struct{ Context string }
+	if err := json.Unmarshal([]byte(read(t, root, ".kennel/state/agent/status.json")), &st); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"A browser", "http://browser:8931/mcp", "http://localhost:5173", "reaches nothing else", "rather than installing a browser"} {
+		if !strings.Contains(st.Context, want) {
+			t.Errorf("briefing lacks %q:\n%s", want, st.Context)
+		}
+	}
+	if m := read(t, root, ".kennel/state/claude-code/managed-settings.json"); !strings.Contains(m, `"serverUrl": "http://browser:8931/mcp"`) {
+		t.Errorf("the browser is not in the managed MCP allowlist:\n%s", m)
+	}
+	if p := read(t, root, ".kennel/state/mcp/browser/proxy.json"); !strings.Contains(p, "browser_run_code_unsafe") || !strings.Contains(p, "http://mcp-browser:8931/mcp") {
+		t.Errorf("browser proxy config:\n%s", p)
+	}
+	if e := read(t, root, ".kennel/state/mcp/browser/egress.json"); !strings.Contains(e, `"agent:5173"`) || strings.Contains(e, "192.168") {
+		t.Errorf("browser egress config:\n%s", e)
+	}
+	for _, f := range []string{"Dockerfile", "package-lock.json", "relay.mjs", "config.json"} {
+		if read(t, root, ".devcontainer/browser/"+f) == "" {
+			t.Errorf("init did not write .devcontainer/browser/%s", f)
+		}
+	}
+}

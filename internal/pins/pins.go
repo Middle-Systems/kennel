@@ -2,9 +2,9 @@
 // content: base and toolchain images by digest, and the agent by a lockfile whose integrity
 // hashes make `npm ci` fail if the registry serves different bytes.
 //
-// Nothing here is fetched at run time. Refresh with scripts/update-pins.sh (images) and
-// `make update-claude-lock` (agent); both are reviewed like any other dependency change, and
-// TestPinsAreWellFormed rejects tag-only references.
+// Nothing here is fetched at run time. Refresh with scripts/update-pins.sh (images), by hand for
+// the agent's lockfile, and with scripts/update-browser-lock.sh for the browser's; each is reviewed
+// like any other dependency change, and TestPinsAreWellFormed rejects tag-only references.
 package pins
 
 import (
@@ -32,6 +32,23 @@ func ClaudeLock(version string) (pkgJSON, lockJSON []byte, ok bool) {
 		return nil, nil, false
 	}
 	return p, l, true
+}
+
+// BrowserMCPVersion is the Playwright MCP the browser capability installs (decisions/0015), pinned
+// with its dependencies (Playwright, which fixes the Chromium build) by the lockfile below.
+const BrowserMCPVersion = "0.0.87"
+
+//go:embed browser/package.json browser/package-lock.json
+var browserFS embed.FS
+
+// BrowserLock returns the package.json and package-lock.json that pin Playwright MCP.
+func BrowserLock() (pkgJSON, lockJSON []byte) {
+	p, err1 := browserFS.ReadFile("browser/package.json")
+	l, err2 := browserFS.ReadFile("browser/package-lock.json")
+	if err1 != nil || err2 != nil {
+		panic("pins: the browser lockfile is not embedded") // a build problem, caught by the tests
+	}
+	return p, l
 }
 
 // Toolchain versions inside the pinned images, for warnings when a repository asks for something
