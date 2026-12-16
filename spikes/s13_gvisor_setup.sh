@@ -40,8 +40,32 @@ probe="$(docker run --rm -v "$root:/vld" "$DL" sh -c 'ls /vld/containers | grep 
 [ "$probe" = "1" ] || stop "$root as seen by containers is not the daemon's data root (found $probe matches); staging there would prove nothing"
 echo "check:       $root is the daemon's data root (a container found itself in containers/)"
 
-# Override with S13_GVISOR_URL (the directory holding runsc and runsc.sha512) if the layout moved.
-base="${S13_GVISOR_URL:-https://storage.googleapis.com/gvisor/releases/release/latest/$arch}"
+# Where runsc lives has moved before (releases/release/latest/<arch>/ returned 404 in December
+# 2026), so ask the bucket instead of guessing: list the objects under latest/, then under the newest
+# dated release, and take the runsc built for this architecture. The checksum below still decides.
+# S13_GVISOR_URL (the directory holding runsc and runsc.sha512) skips the discovery.
+if [ -n "${S13_GVISOR_URL:-}" ]; then
+  base="$S13_GVISOR_URL"
+else
+  found="$(docker run --rm -i -e ARCH="$arch" "$DL" sh -s <<'SH'
+B=https://storage.googleapis.com/gvisor
+case "$ARCH" in x86_64) ALT=amd64 ;; aarch64) ALT=arm64 ;; esac
+keys() { wget -q -O- "$B?prefix=$1" | tr '<' '\n' | sed -n 's/^Key>//p'; }
+newest=$(wget -q -O- "$B?prefix=releases/release/&delimiter=/" | tr '<' '\n' | sed -n 's/^Prefix>//p' \
+  | grep -E '^releases/release/[0-9]{8}(\.[0-9]+)?/$' | sed 's|/$||' | sort | tail -n 1)
+[ -z "$newest" ] || newest="$newest/"
+for p in releases/release/latest/ $newest; do
+  all=$(keys "$p")
+  echo "$all" | grep -E '/runsc$' | sed 's/^/  candidate: /' >&2
+  k=$(echo "$all" | grep -E "(^|/)($ARCH|$ALT)/(.*/)?runsc$" | head -n 1)
+  if [ -n "$k" ] && echo "$all" | grep -qx "$k.sha512"; then echo "BASE=$B/${k%/runsc}"; exit 0; fi
+done
+echo "no runsc for $ARCH (or $ALT) with a .sha512 beside it under releases/release/latest/ or $newest" >&2
+exit 1
+SH
+)" || stop "could not find runsc in the gVisor bucket (candidates above); set S13_GVISOR_URL to its directory"
+  base="${found#BASE=}"
+fi
 echo "download:    $base"
 docker run --rm -v "$root:/vld" "$DL" sh -c "
   set -e
