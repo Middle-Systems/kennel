@@ -122,7 +122,16 @@ Two facts made the gap concrete:
    so enabling it renumbers nothing; `/tmp` is 1g. `browser` is a reserved MCP server name, and
    `browser:` is project-only, like `mcp:`. The agent's briefing names it and says to use it rather
    than install a browser. Not yet tested: more than one port (Playwright MCP's `--allowed-origins`
-   list separator), and a live `kennel up` + `verify` with it.
+   list separator).
+
+   **First live run (print-me-this / partsmith, Docker Desktop, 2026-12-16):** the agent drove the
+   viewer on 5173 through it, and `verify` passed 13 of 14. Check 13 failed: `mcpegress-browser`
+   resolved inside the agent. That is by design (the forwarder joins `sandbox` to dial the agent,
+   and Docker gives a container its name on every network it is on), but check 13 had it on the
+   "must not resolve" list. The property that matters is that the agent cannot use it, so for the
+   browser check 13 now connects from the agent to `mcpegress-browser:<each forward port>` and
+   requires a refusal (it listens on `mcp-browser` only); `mcp-browser` and the `preview-*` names
+   must still not resolve.
 
    **Later: pages that need outside assets** get the browser's own gateway with its own policy
    (`browser.allow`), so a font host or CDN allowed for the browser grants the agent nothing. Once

@@ -259,14 +259,20 @@ func mcpVerify(c *config.Config) ([]verify.MCPServer, func() ([][]byte, error)) 
 				}
 				v.Direct = append(v.Direct, net.JoinHostPort(u.Hostname(), port))
 			}
+		} else if s.Builtin == config.BrowserName {
+			// The browser's forwarder is on sandbox to dial the agent's own ports, so its name
+			// resolves there; it must accept nothing there (it listens on mcp-browser only). Its
+			// targets are the agent's own ports, so they are not "direct" targets (decisions/0015).
+			v.Hidden = append(v.Hidden, "mcp-"+s.Name)
+			for _, e := range s.Egress {
+				v.Hidden = append(v.Hidden, e.Name)
+				v.Direct = append(v.Direct, fmt.Sprintf("mcpegress-%s:%d", s.Name, e.ListenPort()))
+			}
 		} else {
 			v.Hidden = append(v.Hidden, "mcp-"+s.Name, "mcpegress-"+s.Name)
 			for _, e := range s.Egress {
 				v.Hidden = append(v.Hidden, e.Name)
-				// The browser's targets are the agent's own ports (decisions/0015).
-				if s.Builtin != config.BrowserName {
-					v.Direct = append(v.Direct, e.Target)
-				}
+				v.Direct = append(v.Direct, e.Target)
 			}
 		}
 		for _, sec := range s.Secrets {

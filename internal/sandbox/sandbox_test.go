@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/middle-systems/kennel/internal/config"
 	"github.com/middle-systems/kennel/internal/policy"
 	"github.com/middle-systems/kennel/internal/policyedit"
 	"github.com/middle-systems/kennel/internal/scaffold"
@@ -322,5 +323,24 @@ func TestCheckRuntimeExplainsAMissingRuntime(t *testing.T) {
 		if err := CheckRuntime(ctx, c.r, c.rt); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// The browser's forwarder is on sandbox by design (it dials the agent), so its name resolves in the
+// agent: check 13 must try to use it (connect to each forward port) instead of expecting no name.
+// Found live: the first version listed it as hidden and check 13 failed on every browser sandbox.
+func TestMCPVerifyForTheBrowser(t *testing.T) {
+	c := config.Default()
+	c.Browser = &config.Browser{Ports: []int{5173}}
+	servers, _ := mcpVerify(c)
+	if len(servers) != 1 {
+		t.Fatalf("%+v", servers)
+	}
+	s := servers[0]
+	if strings.Join(s.Hidden, ",") != "mcp-browser,preview-5173" {
+		t.Errorf("hidden: %v (the forwarder's own name resolves on sandbox and must not be here)", s.Hidden)
+	}
+	if strings.Join(s.Direct, ",") != "mcpegress-browser:5173" {
+		t.Errorf("direct: %v (the forwarder's ports must refuse the agent; agent:5173 is the agent itself)", s.Direct)
 	}
 }
