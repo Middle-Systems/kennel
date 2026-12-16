@@ -17,9 +17,12 @@ source "$(dirname "$0")/lib.sh"
 IMG="kennel-s15-browser:spike"
 SOCAT="alpine/socat:latest"
 here="$(cd "$(dirname "$0")" && pwd)"
+ctx="$here/s15_browser"
+# Git Bash: MSYS_NO_PATHCONV (lib.sh) stops path rewriting, so docker.exe needs the Windows form.
+command -v cygpath >/dev/null 2>&1 && ctx="$(cygpath -m "$ctx")"
 
 echo "== building $IMG (first run downloads Chromium; a few minutes)"
-build="$(docker build -t "$IMG" "$here/s15_browser" 2>&1)" || {
+build="$(docker build -t "$IMG" "$ctx" 2>&1)" || {
   printf '%s\n' "$build" | tail -30
   echo "STOP: the image did not build; the output above is the result" >&2
   exit 1
