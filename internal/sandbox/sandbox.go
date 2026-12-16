@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -126,6 +127,41 @@ func CheckEngine(ctx context.Context, r engine.Runner) error {
 	return nil
 }
 
+// CheckRuntime verifies that the engine has the OCI runtime hardening.runtime names, so a missing one
+// stops `up` with the reason instead of failing inside `compose up` ("unknown or invalid runtime
+// name"). If the engine cannot be asked, compose is left to report it.
+func CheckRuntime(ctx context.Context, r engine.Runner, name string) error {
+	if name == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := r.Run(ctx, "docker", "info", "--format", "{{json .Runtimes}}|{{.OperatingSystem}}")
+	if err != nil {
+		return nil
+	}
+	raw, osName, _ := strings.Cut(strings.TrimSpace(string(out)), "|")
+	var runtimes map[string]json.RawMessage
+	if json.Unmarshal([]byte(raw), &runtimes) != nil || len(runtimes) == 0 {
+		return nil
+	}
+	if _, ok := runtimes[name]; ok {
+		return nil
+	}
+	have := make([]string, 0, len(runtimes))
+	for k := range runtimes {
+		have = append(have, k)
+	}
+	sort.Strings(have)
+	msg := fmt.Sprintf("hardening.runtime is %q, but the container engine (%s) has no runtime of that name (it has: %s)", name, osName, strings.Join(have, ", "))
+	if strings.Contains(osName, "Docker Desktop") {
+		msg += "\n  Docker Desktop does not register custom runtimes, even when they are added in Settings > Docker Engine (spike S13, decisions/0014)"
+	} else {
+		msg += "\n  register it with the engine (for gVisor: `runsc install`, then restart Docker)"
+	}
+	return errors.New(msg + "\n  next: remove hardening.runtime from .kennel/config.yaml to use the engine's default runtime, then `kennel up`")
+}
+
 // EngineCPUs reports how many CPUs the engine has, or 0 if it cannot be determined.
 func EngineCPUs(ctx context.Context, r engine.Runner) int {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -156,6 +192,9 @@ func Up(ctx context.Context, e Env, root string, o UpOptions) (*UpResult, error)
 	}
 	if len(res.Stale) > 0 {
 		return nil, fmt.Errorf("generated files differ from what this kennel generates: %s\n  they are unmodified kennel files, so regenerating them overwrites nothing of yours\n  next: run `kennel init`, then `kennel up`", strings.Join(res.Stale, ", "))
+	}
+	if err := CheckRuntime(ctx, e.Runner, res.Config.Hardening.Runtime); err != nil {
+		return nil, err
 	}
 	// A preview port something else already holds would make `compose up` fail obscurely. Only
 	// check while the gateway is down: when it is up, it holds those ports itself.
