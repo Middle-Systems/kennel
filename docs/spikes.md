@@ -23,7 +23,7 @@ Rancher Desktop** — those columns are explicitly *pending*.
 | S12 | done (Claude Code 2.1.286, in the sandbox) | **GO, with a required design point** | `--settings` and `--plugin-dir` hooks fire on SessionStart; plugin `additionalContext` reaches the model; a `systemMessage` is shown to the user; a `--settings` status line renders and **replaces** the user's own, so kennel's must run the user's command and append to it (ADR 0013). |
 | S13 | Docker Desktop done; Linux **pending** | **NO-GO on Docker Desktop** | Docker Desktop 4.92 stores a custom `runtimes` entry but its daemon never registers it, so gVisor cannot be used there (ADR 0014). Linux Docker Engine still to run: `spikes/s13_gvisor_setup.sh`, then `spikes/s13_gvisor.sh`. gVisor (`runsc`) for the agent container: presets' install and dev loops, cost on install-heavy work, whether it installs in Docker Desktop's VM, check 14 recognising it; and whether an escape into Docker Desktop's VM reaches host files (ADR 0014). |
 | S14 | done (Windows/Docker Desktop, Claude Code 2.1.286) | **GO** | `spikes/s14_mcp_lockdown.sh`: Claude Code's managed MCP allowlist, from the real agent image, drops an undeclared stdio server and keeps a declared http one (ADR 0015 item 3). |
-| S15 | **pending** (script ready) | | `spikes/s15_browser.sh`: the browser capability (ADR 0015 item 4): WebGL without a GPU, Host through the relay, the browser container reaching only the forwarder (not the agent, the internet, or a host-local service), hardened Playwright MCP by service name, `--allowed-origins`. |
+| S15 | done (Windows/Docker Desktop, Chromium 160, @playwright/mcp 0.0.87) | **GO** | `spikes/s15_browser.sh`: the browser capability (ADR 0015 item 4): WebGL without a GPU, Host through the relay, the browser container reaching only the forwarder (not the agent, the internet, or a host-local service), hardened Playwright MCP by service name, `--allowed-origins`. |
 
 ## S1 — internal network isolation (`spikes/s1_internal_network.sh`, `s1b_host_reachability.sh`)
 
@@ -126,6 +126,22 @@ Added during M2. Linux/Docker only; Docker Desktop's file sharing may differ (S5
   the agent cannot write into it either (the tmpfs is root-owned `0755`). Nothing reaches the host.
 
 ## Pending spikes
+
+- **S15 (ADR 0015 item 4), Windows / Docker Desktop 4.92 (WSL2), 2026-12-16, 12/12 on the second
+  run.** Image: `node:22-bookworm-slim`, `@playwright/mcp` 0.0.87, `@modelcontextprotocol/sdk`
+  1.32.2, Chromium 160.0.8195.19 from `playwright install`. WebGL 2 drew (a green full-screen
+  triangle read back as 0,255,0,255) with no flags and with each SwiftShader flag set: renderer
+  "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)))". Through the in-container relay the
+  dev server saw `Host: localhost:5173`. The browser container (internal, isolated network, uid
+  1000, no capabilities, read-only root) reached the forwarder and nothing else: not `agent:5173`,
+  not 1.1.1.1, not a service on the host's 127.0.0.1:18080 by host.docker.internal, 172.17.0.1,
+  172.22.0.1 or the LAN address, while an ordinary container did reach that service (control); no
+  default route, no names resolved. Playwright MCP serves only `Host: localhost:<port>` by default
+  ("Access is only allowed at localhost:8931"); `--allowed-hosts mcp-browser:8931` admits exactly
+  that name and still refuses another. Over MCP: navigate, screenshot and the WebGL result worked;
+  `--allowed-origins http://localhost:5173` refused example.com (`net::ERR_BLOCKED_BY_CLIENT`). 25
+  tools, including `browser_run_code_unsafe` (code in the server's Node process) and
+  `browser_file_upload`.
 
 - **S13 (ADR 0014 step 2), Windows / Docker Desktop 4.92 (WSL2), 2026-12-16.** gVisor moved to
   release tarballs (`releases/release/<version|latest>/<arch>/gvisor.tar.bz2` + `.sha512`; the flat

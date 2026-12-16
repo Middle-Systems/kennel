@@ -97,7 +97,18 @@ Two facts made the gap concrete:
      refuses requests whose Host is not localhost or an IP, so `http://agent:5173` would be refused;
      through the relay it sees `Host: localhost:5173` and nobody edits `vite.config`;
    - Playwright MCP's own `--allowed-origins` limited to those origins, as a second layer behind the
-     topology, inside the image where the agent cannot change it.
+     topology, and `--allowed-hosts` set to exactly the service name kennel's proxy uses (it serves
+     only `localhost` otherwise), inside the image where the agent cannot change them;
+   - `browser_run_code_unsafe` (arbitrary code in the server's Node process) denied by default in
+     the proxy's tool filter. It could reach no further than the isolated browser container, but it
+     is a far larger capability than driving a browser; `browser_evaluate` stays for page checks;
+   - pinned like Claude Code: `@playwright/mcp` by an embedded `package-lock.json` (integrity
+     hashes; `scripts/update-browser-lock.sh`), Node by image digest, Chromium as the build that
+     exact Playwright release downloads. That download is over HTTPS but not hash-checked by
+     Playwright: a known gap, recorded rather than hidden.
+
+   Spike S15 (2026-12-16) confirmed every point above on Docker Desktop, including that a service on
+   the host's 127.0.0.1 is unreachable from the browser while an ordinary container reaches it.
 
    **Later: pages that need outside assets** get the browser's own gateway with its own policy
    (`browser.allow`), so a font host or CDN allowed for the browser grants the agent nothing. Once
