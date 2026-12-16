@@ -52,7 +52,9 @@ Three steps, each one narrowing what a kernel bug can reach; only step 1 is clai
    answer, before the runtime is recommended or claimed: (a) does every language preset's install
    and dev-server loop work (npm, pip, cargo, file watchers); (b) the cost on install-heavy work,
    against `docs/performance.md`; (c) whether runsc can be installed in Docker Desktop's VM at all,
-   and survive its updates; (d) that check 14 recognises it.
+   and survive its updates; (d) that check 14 recognises it. Also: protected-path pinning (a
+   renamed mount point must still fail with EBUSY under gVisor's own VFS) and host edits reaching a
+   dev server's watcher in bind mode. Scripts: `spikes/s13_gvisor_setup.sh`, `spikes/s13_gvisor.sh`.
 
 3. **The enforcement point behind a hardware wall** (proposed; design question). Give each sandbox's
    agent its own microVM (Firecracker, Cloud Hypervisor, or Kata under the engine), with the gateway
