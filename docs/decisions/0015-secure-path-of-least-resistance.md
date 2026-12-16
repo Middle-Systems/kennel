@@ -1,7 +1,7 @@
 # 0015: The secure path is the path of least resistance; capabilities are kennel's, not the agent's
 
 Status: accepted. Items 1 and 2 built (2026-12-15), item 3 built after spike S14 passed (2026-12-16);
-items 4 and 5 proposed.
+item 4 designed (spike S15 first); item 5 proposed.
 
 ## Context
 
@@ -69,26 +69,42 @@ Two facts made the gap concrete:
    override mounts the directory read-only at `/etc/claude-code`; `verify` check 13 reads it in the
    agent and requires exactly the declared URLs, and check 8 that nothing under it is writable.
 
-4. **A browser is a kennel capability, with its own policy** (proposed; spike). `browser:` in
-   `.kennel/config.yaml` turns it on; nothing else is needed, which makes it the easiest of the
-   routes above:
-   - a kennel-owned, digest-pinned image (Playwright MCP + Chromium) in its own container, as its
-     own uid, no capabilities, read-only root, the same hardening as an MCP server (ADR 0011/0012);
-   - the agent reaches it only through `mcpproxy-browser` (audited, tool filter); it is not on the
-     agent's network, so the agent cannot drive Chromium's debugging port directly;
-   - its egress goes through a **gateway of its own with its own policy** (`.kennel/browser-policy.yaml`
-     or a `browser:` rules list). A font host or CDN allowed for the browser grants the agent nothing,
-     and `logs --denied` can say which one asked. Separate containers make that a property of the
-     topology, the same choice as one proxy per MCP server;
-   - it reaches the agent's previews through a forwarder pinned to `agent:<preview ports>`, as the
-     host's previews do (ADR 0008);
-   - top-level navigation limited to the preview origins by Chromium's own enterprise policies,
-     baked into the image where neither the agent nor the page can change them. To verify in the
-     spike: that those policies restrict navigation without breaking the page's own subresources;
-   - Chromium runs with its own sandbox off (`--no-sandbox`), because that sandbox needs user
-     namespaces, which kennel refuses (ADR 0014, check 14). kennel never relaxes that for a browser.
-   Once it exists, browser packages in `apt_packages` and browser download hosts in the policy get
-   a lint finding that points at `browser:`.
+4. **A browser is a kennel capability** (proposed; spike S15). First user: partsmith's viewer (React,
+   react-three-fiber) on the agent's port 5173, which the agent must screenshot, click through, and
+   check that the 3D model and G-code preview draw. It loads nothing from outside.
+
+   **First version: no internet at all.** `browser: {ports: [5173]}` in `.kennel/config.yaml` is
+   the whole setup, which makes it the easiest of the routes above:
+   - a kennel-owned image (Chromium + Playwright MCP, versions pinned) in its own container: its own
+     uid, no capabilities, read-only root, `no-new-privileges`, like an MCP server (ADR 0011/0012).
+     Chromium runs with its own sandbox off (`--no-sandbox`), because that sandbox needs user
+     namespaces, which kennel refuses (ADR 0014, check 14); kennel never relaxes that for a browser;
+   - **WebGL without a GPU**: software rendering (SwiftShader through ANGLE) baked into the image's
+     launch flags, where nothing the agent does can remove them. Without it the most useful check,
+     "does the model render", shows a blank canvas. Which flags actually produce pixels is measured
+     by the spike, not assumed;
+   - the agent drives it only through `mcpproxy-browser` (audited, tool filter, ADR 0011), declared
+     in the managed MCP allowlist like any other server; it is not on the agent's network, so the
+     agent cannot reach Chromium's debugging port;
+   - **it reaches the declared ports of the agent and nothing else.** The browser sits on its own
+     internal, host-isolated network with no gateway. Its only peer is `browserfwd`, a forwarder
+     pinned at start-up to `agent:<browser.ports>` (the same fixed forwarder as an MCP server's
+     egress). The user's own services, such as partsmith's deployed viewer on the host's
+     127.0.0.1:8080 where prints are started, are not blocked by a rule: there is no route to them.
+     A browser the agent drives must never be able to approve its own print request;
+   - the agent opens `http://localhost:<port>`, as a developer would: a relay inside the browser
+     container listens on 127.0.0.1 and passes connections to `browserfwd`. Vite's dev server
+     refuses requests whose Host is not localhost or an IP, so `http://agent:5173` would be refused;
+     through the relay it sees `Host: localhost:5173` and nobody edits `vite.config`;
+   - Playwright MCP's own `--allowed-origins` limited to those origins, as a second layer behind the
+     topology, inside the image where the agent cannot change it.
+
+   **Later: pages that need outside assets** get the browser's own gateway with its own policy
+   (`browser.allow`), so a font host or CDN allowed for the browser grants the agent nothing. Once
+   the capability exists, browser packages in `apt_packages` and browser download hosts in the
+   policy get a lint finding that points at `browser:`. Declined meanwhile: generating Chromium
+   configuration for a `chromium` in `apt_packages` (requested by an agent): it would make the
+   agent's own container the supported place for a browser.
 
 5. **Authenticated egress for hosts that accept writes** (proposed; own ADR). For a host the task
    must write to (`git push` to `github.com`), the gateway terminates TLS for that host only, adds a
