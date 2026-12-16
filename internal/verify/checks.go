@@ -122,8 +122,13 @@ func checkProxyPolicy(ctx context.Context, e *Env) (Status, string) {
 	if out[0].Status != 403 || out[0].Reason != "default-deny" {
 		return Fail, fmt.Sprintf("an unlisted host was not refused with 403 default-deny: %q (reason %q)", out[0].Line, out[0].Reason)
 	}
-	if !strings.Contains(out[0].Body, "kennel allow") {
-		return Fail, "the 403 body does not tell the agent how to allow the host: " + truncate(out[0].Body, 120)
+	// The agent reads the refusal. It must say what happened, and must not hand over the command that
+	// widens the sandbox, which the agent would pass on to the user (ADR 0015).
+	if !strings.Contains(out[0].Body, "not in this sandbox's allowlist") {
+		return Fail, "the 403 body does not explain the refusal to the agent: " + truncate(out[0].Body, 120)
+	}
+	if strings.Contains(out[0].Body, "kennel allow") {
+		return Fail, "the 403 body hands the agent the command that widens the sandbox (kennel allow): " + truncate(out[0].Body, 160)
 	}
 	if _, ok := waitAudit(e, func(r audit.Record) bool {
 		return r.Event == audit.EventDecision && r.Action == audit.ActionDeny && r.Host == denied

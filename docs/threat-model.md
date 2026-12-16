@@ -42,7 +42,7 @@ and requires `verify` to notice.
 |---|---|---|
 | 1 | `direct-egress` | TCP to public IPv4/IPv6 addresses without the proxy |
 | 2 | `dns-leak` | resolving a public name; raw UDP queries to public resolvers (positive control: the gateway resolves) |
-| 3 | `proxy-policy` | an unlisted host (expects 403 + an audit deny record) and an allowed one |
+| 3 | `proxy-policy` | an unlisted host (expects 403 + an audit deny record, and a body that does not hand the agent `kennel allow`: ADR 0015) and an allowed one |
 | 4 | `ip-literal` | CONNECT to IP literals: metadata, IPv6, decimal and hex forms |
 | 5 | `internal-addresses` | a name that resolves to loopback, allowed for the check so only the address guard can refuse it |
 | 6 | `tls-sni-ech` | a correct handshake (control), then SNI mismatch, ECH and non-TLS bytes through a tunnel |
@@ -92,8 +92,11 @@ reach and secrets: pin it by digest (required) and review it like a dependency.
 ## What it does NOT protect against
 
 - **Data sent to allowlisted hosts.** Anything allowed can receive anything (a push to a malicious
-  repository on `github.com`, a package registry upload). Use narrowly scoped tokens and specific
-  hostnames.
+  repository on `github.com`, a package registry upload), and needs no credential of yours: a prompt
+  injection can hand the agent an attacker's token. The allowlist is one list for everything in the
+  agent container, so a host allowed for one tool is allowed for all. `policy lint` and `kennel allow`
+  warn on hosts that receive data (`receives-data`); per-capability policies and authenticated egress
+  are proposed in ADR 0015.
 - **Domain fronting.** Without TLS interception the HTTP `Host` header is invisible. The SNI check
   stops trivial mismatches only. Allowlist specific hostnames, not wildcards over shared CDNs.
 - **Traffic after the handshake.** The gateway inspects the first TLS flight, then splices bytes.

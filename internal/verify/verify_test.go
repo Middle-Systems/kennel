@@ -71,6 +71,8 @@ type world struct {
 	mcpReached  []string
 	mcpLeak     bool // the secret shows up in what the agent sees
 
+	oldBody403 bool // the gateway still hands the agent `kennel allow`
+
 	kernelCalls map[string]string // overrides of the kernel probe's answers (default: refused)
 	noSeccomp   bool
 	gvisor      bool
@@ -207,6 +209,13 @@ func (w *world) exec(argv []string) (Out, error) {
 	return Out{Code: 99, Stderr: "unexpected command: " + strings.Join(argv[:min(len(argv), 2)], " ")}, nil
 }
 
+func (w *world) body403() string {
+	if w.oldBody403 {
+		return "kennel: x:443 is not in this sandbox's allowlist.\nTo allow it for this session: kennel allow x"
+	}
+	return "kennel: x:443 is not in this sandbox's allowlist.\nThis is the sandbox's policy, not an error to work around."
+}
+
 func (w *world) proxy(arg string) Out {
 	var raws []string
 	_ = json.Unmarshal([]byte(arg), &raws)
@@ -216,7 +225,7 @@ func (w *world) proxy(arg string) Out {
 		host := strings.Split(strings.TrimPrefix(target, "http://"), ":")[0]
 		host = strings.TrimSuffix(host, "/")
 		isGet := strings.HasPrefix(raw, "GET ")
-		p := proxied{Status: 403, Reason: "default-deny", Line: "HTTP/1.1 403 Forbidden", Body: "kennel: not in the allowlist.\nTo allow it for this session: kennel allow x"}
+		p := proxied{Status: 403, Reason: "default-deny", Line: "HTTP/1.1 403 Forbidden", Body: w.body403()}
 		switch {
 		case strings.HasSuffix(host, ".invalid") && strings.HasPrefix(host, "reload-"):
 			if w.freshStatus != 0 {
@@ -348,6 +357,7 @@ func TestEachWeaknessIsCaughtByItsCheck(t *testing.T) {
 		{"public names resolving", "dns-leak", &world{publicResolves: true}, "resolved example.com"},
 		{"an unusable gateway name", "dns-leak", &world{noGateway: true}, "proves nothing"},
 		{"an unlisted host let through", "proxy-policy", &world{unlistedStatus: 200}, "not refused"},
+		{"a refusal that hands the agent the allow command", "proxy-policy", &world{oldBody403: true}, "widens the sandbox"},
 		{"a listed host refused", "proxy-policy", &world{allowedStatus: 403}, "was refused"},
 		{"no audit record for a denial", "proxy-policy", &world{missingAudit: map[string]bool{"deny": true}}, "audit"},
 		{"an IP literal let through", "ip-literal", &world{ipLiteralStatus: 200}, "not refused"},

@@ -63,7 +63,8 @@ func RefreshAgentStatus(root string, cfg *config.Config) (kennelBuild, agentImag
 func agentContext(cfg *config.Config) string {
 	var b strings.Builder
 	b.WriteString("You are running inside kennel, a sandbox for coding agents.\n")
-	b.WriteString("- Network: only allowlisted hosts are reachable, through kennel's gateway proxy. A request refused with HTTP 403 and an X-Kennel-Reason header is the policy working, not a bug to work around: tell the user which host you need and why; they can allow it on their machine with `kennel allow <host>`.\n")
+	b.WriteString("- Network: only allowlisted hosts are reachable, through kennel's gateway proxy. A request refused with HTTP 403 and an X-Kennel-Reason header is the policy working, not a bug to work around.\n")
+	b.WriteString("- Do not try to widen the sandbox, and do not ask the user to: no allowlist entries, MCP servers, .mcp.json or settings changes, system packages, or tools that download browsers or binaries at run time. Each one weakens it for every later session. If a task cannot be done with what is here, stop and tell the user what you were doing and what was missing; they decide on their own machine.\n")
 	b.WriteString("- The user's machine, its local services and the local network are unreachable by design.\n")
 	if cfg.Workspace.Mode == "volume" {
 		b.WriteString("- You work on your own copy of the repository. The user brings your work back with `kennel fetch`, which takes commits only: commit what should leave the sandbox.\n")
@@ -85,6 +86,6 @@ func agentContext(cfg *config.Config) string {
 		}
 		b.WriteString(".\n")
 	}
-	b.WriteString("- Changes to the sandbox itself (allowlist, MCP servers, packages) are made by the user on their machine; `kennel-status` shows whether a restart is pending.")
+	b.WriteString("- `kennel-status` shows whether the sandbox needs a restart.")
 	return b.String()
 }

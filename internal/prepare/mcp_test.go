@@ -197,10 +197,13 @@ func TestPrepareWritesAgentStatus(t *testing.T) {
 	if raw["agent_image"] == "" || len(raw["agent_image"]) != 16 {
 		t.Errorf("agent_image: %q", raw["agent_image"])
 	}
-	for _, want := range []string{"inside kennel", "kennel allow <host>", `MCP server "printer" at http://printer:8080/mcp`, "Read-only by design"} {
+	for _, want := range []string{"inside kennel", "not a bug to work around", "do not ask the user to", `MCP server "printer" at http://printer:8080/mcp`, "Read-only by design"} {
 		if !strings.Contains(raw["context"], want) {
 			t.Errorf("context lacks %q:\n%s", want, raw["context"])
 		}
+	}
+	if strings.Contains(raw["context"], "kennel allow") {
+		t.Errorf("the briefing hands the agent the command that widens the sandbox (ADR 0015):\n%s", raw["context"])
 	}
 	env := read(t, root, ".kennel/state/compose.env")
 	if !strings.Contains(env, "KENNEL_AGENT_IMAGE="+raw["agent_image"]) || !strings.Contains(env, "KENNEL_BUILD="+raw["kennel"]) {

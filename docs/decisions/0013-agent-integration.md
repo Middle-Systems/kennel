@@ -50,7 +50,8 @@ not a nicety. Refresh cadence is event-driven (no timer setting in this version)
      false` turns them off.
    Policy changes are hot-reloaded and need no notice.
 4. **Session context for the agent** (`SessionStart` hook): you are in kennel; a blocked host is not
-   a bug, ask the user to `kennel allow <host>`; these MCP servers exist; these paths are read-only;
+   a bug (superseded by ADR 0015: the agent reports the need and does not ask the user to widen the
+   sandbox); these MCP servers exist; these paths are read-only;
    plus any pending restart notice as a `systemMessage` for the user.
 5. **Other agents.** The same `status.json` and a `kennel-status` command (POSIX sh + jq, both in
    the image) for a shell prompt or the `kennel shell` banner.

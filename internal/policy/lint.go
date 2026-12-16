@@ -79,6 +79,10 @@ func Lint(p *Policy) []Finding {
 		if pat.Kind != Exact {
 			lintWildcard(add, i, r, pat)
 		}
+		if sink, ok := dataSink(pat); ok {
+			add(LevelWarn, "receives-data", i, r, false,
+				"%s accepts uploads from anyone with an account, and a prompt injection can hand the agent an attacker's token: allowing it lets the agent send data out of the sandbox. Allow only what the task needs (e.g. codeload.github.com to download, not github.com)", sinkName(r.Host, sink))
+		}
 		if r.UnsafeAllowPrivate {
 			add(LevelWarn, "unsafe-private", i, r, true,
 				"UNSAFE: %s may resolve to loopback/private/link-local/metadata addresses; the agent can then reach internal services through this host", r.Host)
@@ -125,6 +129,13 @@ func Lint(p *Policy) []Finding {
 		return out[a].Code < out[b].Code
 	})
 	return out
+}
+
+func sinkName(host, sink string) string {
+	if host == sink {
+		return host
+	}
+	return host + " (covers " + sink + ")"
 }
 
 func lintWildcard(add func(Level, string, int, *Rule, bool, string, ...any), i int, r *Rule, pat Pattern) {
