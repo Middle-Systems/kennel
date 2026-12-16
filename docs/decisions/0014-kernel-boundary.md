@@ -1,6 +1,7 @@
 # 0014: The shared kernel: what an escape costs, and three steps to narrow it
 
-Status: accepted. Step 1 built (2026-12-15); steps 2 and 3 proposed, each behind a spike.
+Status: accepted. Step 1 built (2026-12-15). Step 2: not available on Docker Desktop (spike S13,
+2026-12-16); untested on Linux Docker Engine. Step 3 proposed.
 
 ## Context
 
@@ -55,6 +56,19 @@ Three steps, each one narrowing what a kernel bug can reach; only step 1 is clai
    and survive its updates; (d) that check 14 recognises it. Also: protected-path pinning (a
    renamed mount point must still fail with EBUSY under gVisor's own VFS) and host edits reaching a
    dev server's watcher in bind mode. Scripts: `spikes/s13_gvisor_setup.sh`, `spikes/s13_gvisor.sh`.
+
+   **Result for (c), Docker Desktop 4.92 on Windows (WSL2), 2026-12-16: no.** runsc
+   (release-20261207.4, from the checksum-verified release tarball) was staged in the daemon's data
+   root inside the VM, and the `runtimes` entry was added in Settings > Docker Engine. Docker
+   Desktop's backend accepted and stored it (its log shows the entry, and it serves it back as
+   `/engine/daemon.json`), but the daemon in the VM never registered it, after "Apply & restart" and
+   after quitting and restarting Docker Desktop: `docker info` lists only `runc`,
+   `io.containerd.runc.v2` and Docker Desktop's own `nvidia`, and `--runtime=runsc` fails with
+   "unknown or invalid runtime name". Getting it in would mean modifying Docker Desktop's VM in an
+   unsupported way its next update could undo, which is not a path kennel can recommend. So on
+   Docker Desktop the kernel boundary is step 1 (seccomp, check 14), and the real answer is step 3.
+   gVisor remains the step-2 candidate for Linux Docker Engine, where (a), (b), (d) and the pinning
+   and watcher questions are still open. Not tested: macOS Docker Desktop, other Windows engines.
 
 3. **The enforcement point behind a hardware wall** (proposed; design question). Give each sandbox's
    agent its own microVM (Firecracker, Cloud Hypervisor, or Kata under the engine), with the gateway

@@ -21,7 +21,7 @@ Rancher Desktop** — those columns are explicitly *pending*.
 | S10 | done (Linux/Docker) | **GO, with requirements** | Cache volumes need the image to pre-create+chown the dir; Docker leaves root-owned placeholders in the repo unless `prepare` pre-creates them; a tmpfs cleanly hides the gateway state. |
 | S11 | **partial** (Windows/Docker Desktop, WSL2) | **GO** | LAN reach from a bridge only, low-port binds, and a live remote MCP server through kennel's proxy (filter, bypass refusal, token injection, read-only client config) all hold. Pending: Linux Docker Engine, `verify` check 13 live, ADR 0012 live. |
 | S12 | done (Claude Code 2.1.286, in the sandbox) | **GO, with a required design point** | `--settings` and `--plugin-dir` hooks fire on SessionStart; plugin `additionalContext` reaches the model; a `systemMessage` is shown to the user; a `--settings` status line renders and **replaces** the user's own, so kennel's must run the user's command and append to it (ADR 0013). |
-| S13 | **pending** (first run: the runsc download URL returned 404; the setup script now diagnoses it) | | `spikes/s13_gvisor_setup.sh`, then `spikes/s13_gvisor.sh`. gVisor (`runsc`) for the agent container: presets' install and dev loops, cost on install-heavy work, whether it installs in Docker Desktop's VM, check 14 recognising it; and whether an escape into Docker Desktop's VM reaches host files (ADR 0014). |
+| S13 | Docker Desktop done; Linux **pending** | **NO-GO on Docker Desktop** | Docker Desktop 4.92 stores a custom `runtimes` entry but its daemon never registers it, so gVisor cannot be used there (ADR 0014). Linux Docker Engine still to run: `spikes/s13_gvisor_setup.sh`, then `spikes/s13_gvisor.sh`. gVisor (`runsc`) for the agent container: presets' install and dev loops, cost on install-heavy work, whether it installs in Docker Desktop's VM, check 14 recognising it; and whether an escape into Docker Desktop's VM reaches host files (ADR 0014). |
 | S14 | done (Windows/Docker Desktop, Claude Code 2.1.286) | **GO** | `spikes/s14_mcp_lockdown.sh`: Claude Code's managed MCP allowlist, from the real agent image, drops an undeclared stdio server and keeps a declared http one (ADR 0015 item 3). |
 
 ## S1 — internal network isolation (`spikes/s1_internal_network.sh`, `s1b_host_reachability.sh`)
@@ -125,6 +125,17 @@ Added during M2. Linux/Docker only; Docker Desktop's file sharing may differ (S5
   the agent cannot write into it either (the tmpfs is root-owned `0755`). Nothing reaches the host.
 
 ## Pending spikes
+
+- **S13 (ADR 0014 step 2), Windows / Docker Desktop 4.92 (WSL2), 2026-12-16.** gVisor moved to
+  release tarballs (`releases/release/<version|latest>/<arch>/gvisor.tar.bz2` + `.sha512`; the flat
+  `latest/<arch>/runsc` returns 404); the setup script now uses them. runsc release-20261207.4 was
+  staged in `/var/lib/docker/kennel-gvisor` (proven to be the daemon's data root). With
+  `"runtimes": {"runsc": {"path": ...}}` in Settings > Docker Engine, Docker Desktop's backend log
+  shows the setting received, stored and served as `/engine/daemon.json`, yet `docker info` listed
+  only `runc`, `io.containerd.runc.v2` and `nvidia`, after Apply & restart and after a full quit and
+  restart; `docker run --runtime=runsc` failed with "unknown or invalid runtime name". The daemon's
+  own logs never mention runsc. Conclusion: not usable on Docker Desktop through its settings.
+  Clean-up: remove the entry, `bash spikes/s13_gvisor_setup.sh --undo`.
 
 - **S12 (ADR 0013), Claude Code 2.1.286 in the kennel sandbox, 2026-12-15.** Fixtures in
   `~/.cache/s12` (a plugin with a SessionStart hook, a settings file with a status line and a

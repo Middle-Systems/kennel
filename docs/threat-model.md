@@ -115,7 +115,8 @@ reach and secrets: pin it by digest (required) and review it like a dependency.
   `verify` check 14 shows the doors into that kernel are as narrow as the engine's seccomp profile
   makes them, and names the kernel version; it cannot show the kernel has no bug. Keep the kernel
   updated (`wsl --update` on Windows). `hardening.runtime: runsc` (gVisor) is passed through but not
-  yet tested or claimed (ADR 0014, step 2).
+  claimed: Docker Desktop does not register custom runtimes (spike S13), and Linux Docker Engine is
+  untested (ADR 0014, step 2).
 - **A malicious or compromised host**, and anything the user deliberately mounts or allows.
 
 ## Known gaps
