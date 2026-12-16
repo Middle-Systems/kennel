@@ -40,63 +40,36 @@ probe="$(docker run --rm -v "$root:/vld" "$DL" sh -c 'ls /vld/containers | grep 
 [ "$probe" = "1" ] || stop "$root as seen by containers is not the daemon's data root (found $probe matches); staging there would prove nothing"
 echo "check:       $root is the daemon's data root (a container found itself in containers/)"
 
-# Where runsc lives has moved before (releases/release/latest/<arch>/ returned 404 in December
-# 2026), so ask the bucket instead of guessing: list the objects under latest/, then under the newest
-# dated release, and take the runsc built for this architecture. The checksum below still decides.
-# S13_GVISOR_URL (the directory holding runsc and runsc.sha512) skips the discovery.
-if [ -n "${S13_GVISOR_URL:-}" ]; then
-  base="$S13_GVISOR_URL"
-else
-  found="$(docker run --rm -i -e ARCH="$arch" "$DL" sh -s <<'SH'
-B=https://storage.googleapis.com/gvisor
-case "$ARCH" in x86_64) ALT=amd64 ;; aarch64) ALT=arm64 ;; esac
-keys() { wget -q -O- "$B?prefix=$1" | tr '<' '\n' | sed -n 's/^Key>//p'; }
-newest=$(wget -q -O- "$B?prefix=releases/release/&delimiter=/" | tr '<' '\n' | sed -n 's/^Prefix>//p' \
-  | grep -E '^releases/release/[0-9]{8}(\.[0-9]+)?/$' | sed 's|/$||' | sort | tail -n 1)
-[ -z "$newest" ] || newest="$newest/"
-for p in releases/release/latest/ $newest; do
-  all=$(keys "$p")
-  echo "$all" | grep -E '/runsc$' | sed 's/^/  candidate: /' >&2
-  k=$(echo "$all" | grep -E "(^|/)($ARCH|$ALT)/(.*/)?runsc$" | head -n 1)
-  if [ -n "$k" ] && echo "$all" | grep -qx "$k.sha512"; then echo "BASE=$B/${k%/runsc}"; exit 0; fi
-done
-echo "no runsc for $ARCH (or $ALT) with a .sha512 beside it under releases/release/latest/ or $newest" >&2
-exit 1
+# gVisor publishes each release as a tarball per architecture with a .sha512 beside it
+# (releases/release/<version|latest>/<arch>/gvisor.tar.bz2, seen in the bucket listing in December
+# 2026; the older releases/release/latest/<arch>/runsc is gone). The tarball's checksum is checked
+# before anything is unpacked, and only runsc is kept. S13_GVISOR_TARBALL overrides the URL, e.g. to
+# pin a dated release instead of latest.
+tarball="${S13_GVISOR_TARBALL:-https://storage.googleapis.com/gvisor/releases/release/latest/$arch/gvisor.tar.bz2}"
+echo "download:    $tarball"
+docker run --rm -i -v "$root:/vld" -e URL="$tarball" "$DL" sh -s <<'SH' || stop "nothing was staged (the reason is above)"
+set -e
+rm -rf /vld/kennel-gvisor.new && mkdir -p /vld/kennel-gvisor.new && cd /vld/kennel-gvisor.new
+trap 'cd /; rm -rf /vld/kennel-gvisor.new' EXIT
+wget -q -O release.tar.bz2 "$URL" || { echo "could not download $URL"; exit 1; }
+wget -q -O release.sha512 "$URL.sha512" || { echo "could not download $URL.sha512"; exit 1; }
+want=$(head -n 1 release.sha512 | cut -d' ' -f1)
+got=$(sha512sum release.tar.bz2 | cut -d' ' -f1)
+[ -n "$want" ] && [ "$want" = "$got" ] || { echo "checksum mismatch: published ${want:-nothing}, downloaded $got"; exit 1; }
+echo "checksum:    SHA-512 matches the published one"
+mkdir x && tar -xjf release.tar.bz2 -C x || { echo "could not unpack the tarball; it holds:"; tar -tjf release.tar.bz2 | head -40; exit 1; }
+r=$(find x -type f -name runsc | head -n 1)
+[ -n "$r" ] || { echo "no runsc in the tarball; it holds:"; find x -type f | head -40; exit 1; }
+echo "found:       ${r#x/} (other files in the tarball are not kept)"
+mv "$r" ./runsc && chmod 0755 runsc && rm -rf x release.tar.bz2 release.sha512
+./runsc --version
+trap - EXIT
+cd / && rm -rf /vld/kennel-gvisor && mv /vld/kennel-gvisor.new /vld/kennel-gvisor
 SH
-)" || stop "could not find runsc in the gVisor bucket (candidates above); set S13_GVISOR_URL to its directory"
-  base="${found#BASE=}"
-fi
-echo "download:    $base"
-docker run --rm -v "$root:/vld" "$DL" sh -c "
-  set -e
-  mkdir -p /vld/kennel-gvisor.new && cd /vld/kennel-gvisor.new
-  wget -q '$base/runsc' '$base/runsc.sha512'
-  sha512sum -c runsc.sha512
-  chmod 0755 runsc
-  ./runsc --version
-  rm -rf /vld/kennel-gvisor && mv /vld/kennel-gvisor.new /vld/kennel-gvisor
-" || {
-  docker run --rm -v "$root:/vld" "$DL" rm -rf /vld/kennel-gvisor.new
-  # Say which file failed and what the bucket really holds, so the next run can use the right URL.
-  echo
-  echo "diagnosis:"
-  docker run --rm "$DL" sh -c "
-    for u in '$base/runsc' '$base/runsc.sha512'; do
-      printf '  %s -> ' \"\$u\"; wget -q --spider \"\$u\" 2>&1 && echo found || echo 'not found'
-    done
-    echo '  what exists under gvisor/releases/ (first entries):'
-    wget -q -O- 'https://storage.googleapis.com/gvisor?prefix=releases/&delimiter=/' \
-      | tr '<' '\\n' | sed -n 's/^Prefix>//p' | head -20 | sed 's/^/    /'
-    echo '  and under releases/release/ (newest last):'
-    wget -q -O- 'https://storage.googleapis.com/gvisor?prefix=releases/release/&delimiter=/' \
-      | tr '<' '\\n' | sed -n 's/^Prefix>//p' | tail -5 | sed 's/^/    /'
-  "
-  stop "download or checksum failed; nothing was staged (paste the diagnosis above)"
-}
 
 cat <<EOF
 
-runsc is staged at $dir/runsc (checksum verified).
+runsc is staged at $dir/runsc (from a checksum-verified release tarball).
 
 Register it with the daemon. Add this to the daemon configuration, keeping what is already there:
 
