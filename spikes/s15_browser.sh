@@ -79,7 +79,7 @@ grep -q '^RESOLVES agent true$' <<<"$out" && result FAIL "I4: the agent's name r
 
 echo "== Playwright MCP, hardened, reached by service name"
 docker run -d --name "${RUN_ID}-mcp" --network "$BRW" --network-alias mcp-browser "${HARD[@]}" -e FWD=browserfwd -e PORTS=5173 \
-  --entrypoint sh "$IMG" -c 'node /opt/pw/relay.mjs & cd /opt/pw && exec npx --no-install @playwright/mcp --port 8931 --host 0.0.0.0 --isolated --no-sandbox --headless --allowed-origins "http://localhost:5173" --config /opt/pw/config.json' >/dev/null \
+  --entrypoint sh "$IMG" -c 'node /opt/pw/relay.mjs & cd /opt/pw && exec npx --no-install @playwright/mcp --port 8931 --host 0.0.0.0 --isolated --no-sandbox --headless --allowed-hosts mcp-browser:8931 --allowed-origins "http://localhost:5173" --config /opt/pw/config.json' >/dev/null \
   && defer "docker rm -f ${RUN_ID}-mcp"
 up=0
 for _ in $(seq 1 30); do
@@ -92,6 +92,10 @@ if [ "$up" = 0 ]; then
 else
   m="$(docker run --rm --network "$BRW" "${HARD[@]}" -e MCP_URL=http://mcp-browser:8931/mcp "$IMG" node /opt/pw/mcp.mjs 2>&1)"
   printf '%s\n' "$m" | sed 's/^/   | /'
+  # Same image, a Host it was not told about: the server's own Host check must still refuse it.
+  odd="$(docker run --rm --network "$BRW" --network-alias other "${HARD[@]}" -e MCP_URL=http://${RUN_ID}-mcp:8931/mcp "$IMG" node /opt/pw/mcp.mjs 2>&1 | head -n 1)"
+  if grep -q 'Access is only allowed' <<<"$odd"; then result PASS "M5: a Host other than the declared one is still refused (--allowed-hosts is exact)"
+  else result INFO "M5: an undeclared Host got: $odd"; fi
   if grep -q '^MCPERROR' <<<"$m"; then
     result FAIL "M1: the MCP client could not talk to the server (Host check? see MCPERROR, and its log:)"
     docker logs "${RUN_ID}-mcp" 2>&1 | tail -15 | sed 's/^/   | /'
