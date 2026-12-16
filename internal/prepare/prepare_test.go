@@ -577,6 +577,21 @@ func TestSessionRulesReachTheEffectivePolicyAndAreReported(t *testing.T) {
 	if !strings.Contains(strings.Join(res.Relaxations, "\n"), "session rule (not committed): allow registry.example.com") {
 		t.Errorf("a session rule must be listed with the active relaxations: %v", res.Relaxations)
 	}
+	// The agent's status line sees it at once: `kennel allow` runs prepare, which writes status.json.
+	if st := read(t, root, ".kennel/state/agent/status.json"); !strings.Contains(st, `"session rule (not committed): allow registry.example.com"`) {
+		t.Errorf("status.json does not carry the relaxation:\n%s", st)
+	}
+	// A session deny tightens the sandbox: it is not a relaxation.
+	if _, err := policyedit.ApplySession(root, policyedit.Edit{Action: policy.ActionDeny, Hosts: []string{"www.youtube.com"}}); err != nil {
+		t.Fatal(err)
+	}
+	res, err = Run(Options{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(res.Relaxations, "\n"), "youtube") {
+		t.Errorf("a session deny was reported as a relaxation: %v", res.Relaxations)
+	}
 }
 
 func TestPrepareKeepsTheGatewayImageItWasGiven(t *testing.T) {

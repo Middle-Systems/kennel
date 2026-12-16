@@ -113,7 +113,7 @@ func runInit(cmd *cobra.Command, g *globalFlags, f initFlags) error {
 		// A sandbox that is already running learns now that its image definition changed, rather
 		// than at the next `prepare` (decisions/0013). Best effort: `up` writes it anyway.
 		if _, err := os.Stat(filepath.Join(plan.Root, filepath.FromSlash(gen.StateDirRel))); err == nil {
-			_, _, _ = prepare.RefreshAgentStatus(plan.Root, plan.Config)
+			_, _, _ = prepare.RefreshAgentStatus(plan.Root, plan.Config, nil)
 		}
 	}
 	if g.JSON {

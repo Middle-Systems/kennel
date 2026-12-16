@@ -37,6 +37,18 @@ not a nicety. Refresh cadence is event-driven (no timer setting in this version)
 2. **Status line.** `/etc/kennel/claude/statusline` prints model, a context bar from
    `context_window.used_percentage`, and kennel's notices. If the user has their own `statusLine`
    in `~/.claude/settings.json`, it runs that and appends kennel's segment: it never replaces it.
+
+   Revised 2026-12-16, against the status line input Claude Code 2.1.286 documents in its binary:
+   `🐾 kennel ✓ │ model │ ctx ▰▰▰▱▱▱▱▱ 42% │ 5h ▰▰▰▰▰▰▰▱ 91% ↻ 2h10m │ ✦ 2 skills │ ⛭ printer ·
+   browser`. The kennel mark is the sandbox's health: `✓`, or in amber `⚠ N relaxations` when
+   `status.json` lists any (the same lines `kennel up` prints; a session deny is not one), which the
+   session-start message also spells out line by line. Bars turn amber at 60% and red at 85%. The
+   session bar is `rate_limits.five_hour` with its reset, present only for subscribers; skills are
+   the distinct `Skill` calls in the session's transcript (the input has no skill list, and counting
+   skill folders would miss Claude Code's built-in ones); add-ons are `cfg.Servers()` from
+   `status.json`. With the user's own line, kennel appends only its mark and add-ons. `NO_COLOR`
+   turns colour off. Control characters come from `awk` by number, because the kit reaches the image
+   through a Dockerfile heredoc that must contain no backslash.
 3. **Notices come from the host.** `prepare` (also run by `up`, `allow`, `deny`, `ports`, and from
    now on `init`) writes `.kennel/state/agent/status.json`, mounted read-only at
    `/etc/kennel/status`. The container records the fingerprint it started with (environment from

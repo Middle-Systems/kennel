@@ -181,7 +181,7 @@ func Run(opts Options) (*Result, error) {
 	if err := res.writeMCPState(root, stateDir, cfg, uid, gid); err != nil {
 		return nil, err
 	}
-	kennelBuild, agentImage, err := RefreshAgentStatus(root, cfg)
+	kennelBuild, agentImage, err := RefreshAgentStatus(root, cfg, nz(res.Relaxations))
 	if err != nil {
 		return nil, err
 	}
@@ -422,7 +422,9 @@ func MergedPolicy(root, globalDir string, cfg *config.Config) (*policy.Policy, [
 	return policy.Merge(agent, global, project, session), warns, nil
 }
 
-// SessionRules describes the rules in the session layer for display next to other relaxations.
+// SessionRules describes the session layer's allow rules, for display with the other relaxations.
+// A session deny makes the sandbox stricter, so it is not one: listing it would make the
+// "weakened" notice fire when the user tightened something, and teach them to ignore it.
 func SessionRules(root string) []string {
 	sess, _ := policyedit.LoadSession(root)
 	if sess == nil {
@@ -430,6 +432,9 @@ func SessionRules(root string) []string {
 	}
 	var out []string
 	for _, r := range sess.Rules {
+		if r.IsDeny() {
+			continue
+		}
 		out = append(out, fmt.Sprintf("session rule (not committed): %s %s%s", actionOf(r), r.Host, portsOf(r)))
 	}
 	return out

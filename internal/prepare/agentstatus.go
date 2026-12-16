@@ -28,6 +28,16 @@ type agentStatus struct {
 	AgentImage string `json:"agent_image"`
 	// Context is what the agent is told at the start of a session.
 	Context string `json:"context"`
+	// Addons are what kennel adds to the agent (its MCP servers, the browser), for the status line.
+	Addons []agentAddon `json:"addons"`
+	// Weakened lists every active relaxation (ADR 0003), the same lines `kennel up` prints; the
+	// status line and the session-start notice show them to the user inside the agent.
+	Weakened []string `json:"weakened"`
+}
+
+type agentAddon struct {
+	Name string `json:"name"`
+	Kind string `json:"kind"` // "mcp" or "browser"
 }
 
 // agentImageID identifies the agent image definition: a short hash of the generated Dockerfile.
@@ -42,13 +52,32 @@ func agentImageID(root string, cfg *config.Config) string {
 
 // RefreshAgentStatus rewrites status.json, so a running sandbox learns at once that it is out of
 // date (`kennel init` calls it after regenerating the Dockerfile). It returns the identities written.
-func RefreshAgentStatus(root string, cfg *config.Config) (kennelBuild, agentImage string, err error) {
-	st := agentStatus{Version: 1, Kennel: version.Get().ID(), AgentImage: agentImageID(root, cfg), Context: agentContext(cfg)}
+// weakened is the current list of relaxations; nil keeps the list already there (init does not
+// compute it; the next prepare does).
+func RefreshAgentStatus(root string, cfg *config.Config, weakened []string) (kennelBuild, agentImage string, err error) {
+	st := agentStatus{Version: 1, Kennel: version.Get().ID(), AgentImage: agentImageID(root, cfg), Context: agentContext(cfg),
+		Addons: []agentAddon{}, Weakened: weakened}
+	for _, s := range cfg.Servers() {
+		kind := "mcp"
+		if s.Builtin == config.BrowserName {
+			kind = "browser"
+		}
+		st.Addons = append(st.Addons, agentAddon{Name: s.Name, Kind: kind})
+	}
+	dir := filepath.Join(root, filepath.FromSlash(AgentStatusRel))
+	if st.Weakened == nil {
+		var prev agentStatus
+		if b, err := os.ReadFile(filepath.Join(dir, "status.json")); err == nil && json.Unmarshal(b, &prev) == nil { //nolint:gosec // project state
+			st.Weakened = prev.Weakened
+		}
+		if st.Weakened == nil {
+			st.Weakened = []string{}
+		}
+	}
 	b, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
 		return "", "", err
 	}
-	dir := filepath.Join(root, filepath.FromSlash(AgentStatusRel))
 	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // read by the agent's (different) user
 		return "", "", err
 	}

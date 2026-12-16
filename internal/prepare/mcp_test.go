@@ -286,9 +286,15 @@ func TestPrepareWithTheBrowser(t *testing.T) {
 	if _, err := Run(Options{Root: root}); err != nil {
 		t.Fatal(err)
 	}
-	var st struct{ Context string }
+	var st struct {
+		Context string
+		Addons  []struct{ Name, Kind string }
+	}
 	if err := json.Unmarshal([]byte(read(t, root, ".kennel/state/agent/status.json")), &st); err != nil {
 		t.Fatal(err)
+	}
+	if len(st.Addons) != 1 || st.Addons[0].Name != "browser" || st.Addons[0].Kind != "browser" {
+		t.Errorf("status.json add-ons: %+v", st.Addons)
 	}
 	for _, want := range []string{"A browser", "http://browser:8931/mcp", "http://localhost:5173", "reaches nothing else", "rather than installing a browser"} {
 		if !strings.Contains(st.Context, want) {
