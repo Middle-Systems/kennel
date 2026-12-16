@@ -1,9 +1,9 @@
 # Per-session additions to compose.yaml, written by `kennel prepare`. Not committed.
 # Protected paths are mounted read-only over the writable workspace; each parent directory is
 # pinned as its own mount point so it cannot be renamed away and replaced (kennel docs: decisions/0002).
-{{- if or .Mounts .Secrets .MCPClient .MCPMounts .AgentStatus}}
+{{- if or .Mounts .Secrets .MCPClient .MCPMounts .AgentStatus .ClaudeManaged}}
 services:
-{{- if or .Mounts .Secrets .MCPClient .AgentStatus}}
+{{- if or .Mounts .Secrets .MCPClient .AgentStatus .ClaudeManaged}}
   agent:
     volumes:
 {{- range .Mounts}}
@@ -40,6 +40,17 @@ services:
       - type: bind
         source: {{.AgentStatus | q}}
         target: "/etc/kennel/status"
+        read_only: true
+        bind:
+          create_host_path: false
+{{- end}}
+{{- if .ClaudeManaged}}
+      # Claude Code's managed settings: the declared MCP servers and no others, whatever the agent
+      # or the user adds to its own configuration (decisions/0015). Read-only; a directory, so
+      # rewrites are seen.
+      - type: bind
+        source: {{.ClaudeManaged | q}}
+        target: "/etc/claude-code"
         read_only: true
         bind:
           create_host_path: false

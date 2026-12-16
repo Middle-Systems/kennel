@@ -90,6 +90,9 @@ type Env struct {
 	Now func() time.Time
 	// MCP lists the declared MCP servers; empty skips the MCP check.
 	MCP []MCPServer
+	// MCPLock is the MCP server URLs Claude Code's managed settings must allow, and nothing else
+	// (decisions/0015): empty means none. Nil when the agent is not Claude Code.
+	MCPLock []string
 	// MCPSecrets returns the MCP servers' secret values, read on the host. They are never sent into
 	// the agent: the check fetches what the agent can see and searches it on the host.
 	MCPSecrets func() ([][]byte, error)

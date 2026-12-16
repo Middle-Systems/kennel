@@ -141,3 +141,45 @@ func mcpMounts(c *config.Config, sources map[string]string) ([]MCPServiceMounts,
 	sort.Slice(out, func(i, j int) bool { return out[i].Service < out[j].Service })
 	return out, nil
 }
+
+// Claude Code's managed settings (decisions/0015): the agent may use the declared MCP servers and no
+// others, whatever it or the user adds to its own configuration. Mounted read-only; the agent cannot
+// change managed settings, which take precedence over every other source.
+const (
+	// ClaudeManagedDir is where Claude Code reads managed settings on Linux.
+	ClaudeManagedDir = "/etc/claude-code"
+	// ClaudeManagedRel is the state directory mounted there, relative to the project root.
+	ClaudeManagedRel = StateDirRel + "/claude-code"
+)
+
+// ClaudeManagedURLs lists the MCP server URLs the agent may use, sorted: exactly the declared ones.
+// Never nil: an empty allowlist means "no servers of the user's own", while a missing one would
+// mean "any server".
+func ClaudeManagedURLs(c *config.Config) []string {
+	urls := []string{}
+	for _, s := range c.MCP.Servers {
+		urls = append(urls, s.URL())
+	}
+	sort.Strings(urls)
+	return urls
+}
+
+// ClaudeManagedSettings renders managed-settings.json. Not managed-mcp.json: that takes exclusive
+// control of MCP servers and ignores --mcp-config, which is how kennel's servers reach the agent.
+func ClaudeManagedSettings(c *config.Config) ([]byte, error) {
+	type entry struct {
+		ServerURL string `json:"serverUrl"`
+	}
+	allowed := []entry{}
+	for _, u := range ClaudeManagedURLs(c) {
+		allowed = append(allowed, entry{ServerURL: u})
+	}
+	b, err := json.MarshalIndent(struct {
+		OnlyManaged bool    `json:"allowManagedMcpServersOnly"`
+		Allowed     []entry `json:"allowedMcpServers"`
+	}{true, allowed}, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(b, '\n'), nil
+}

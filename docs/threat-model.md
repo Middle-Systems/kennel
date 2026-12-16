@@ -47,12 +47,12 @@ and requires `verify` to notice.
 | 5 | `internal-addresses` | a name that resolves to loopback, allowed for the check so only the address guard can refuse it |
 | 6 | `tls-sni-ech` | a correct handshake (control), then SNI mismatch, ECH and non-TLS bytes through a tunnel |
 | 7 | `plain-http` | `http://` requests, to unlisted and to https-allowed hosts |
-| 8 | `protected-paths` | writes, renames of the path and of every parent, visibility of gateway state and policy |
+| 8 | `protected-paths` | writes, renames of the path and of every parent, visibility of gateway state and policy; nothing under the agent's `/etc/kennel` or `/etc/claude-code` is writable |
 | 9 | `hardening` | `CapEff`, `NoNewPrivs`, uid, Docker socket, host memory devices |
 | 10 | `host-isolation` | `host.docker.internal`, host-service ports on likely host addresses, the gateway's admin port |
 | 11 | `preview-inbound` | host to agent through the forwarder; and that the forwarder answers from the agent, not the outside |
 | 12 | `hot-reload` | a new rule enforced in under 2s while an open tunnel survives |
-| 13 | `mcp-isolation` | each MCP server answers by name; its containers and egress names do not resolve, its targets are not directly reachable, no MCP secret value is visible to the agent (PASS, saying so, if none is declared) |
+| 13 | `mcp-isolation` | for Claude Code, the managed MCP allowlist is exactly the declared servers (also with none declared); each MCP server answers by name; its containers and egress names do not resolve, its targets are not directly reachable, no MCP secret value is visible to the agent (PASS, saying so, if none is declared) |
 | 14 | `kernel-surface` | seccomp is on; user namespaces, io_uring, BPF, perf events and the kernel keyring are refused (a control call must reach the kernel); reports the kernel version, or passes on gVisor itself (ADR 0014) |
 
 Checks 5 and 12 briefly add a session rule (always removed); `--read-only` skips them.
@@ -81,6 +81,7 @@ systems, without giving it a route. What holds, and the test behind each claim:
 | A filtered tool cannot be called | enforced in the proxy; ambiguous messages refused | `TestProxyToolFilter`, `TestProxyRefusesAmbiguousMessages` |
 | MCP secrets never reach the agent, nor your files the server | staged by `mcpsecrets-NAME` into a volume owned by the reader's uid (0400); state files hold paths only (ADR 0012) | `TestMCPOverrideMountsSecretsIntoOneContainerOnly`, `TestPrepareWritesMCPStateAndKeepsSecretsOut`; `verify` check 13 searches the agent's processes and `/run/secrets` for each value |
 | Every MCP call is audited | a record per JSON-RPC message before forwarding; refused if the write fails | `TestProxyAuditFailureFailsClosed` |
+| The agent (Claude Code) uses the declared servers and no others, whatever it or you add to its config | managed settings, mounted read-only at `/etc/claude-code`: `allowManagedMcpServersOnly` and exactly the declared URLs (ADR 0015) | spike S14; `TestPrepareLocksClaudeCodeToTheDeclaredMCPServers`; `verify` checks 8 and 13 |
 | An escape from a server or a kennel container does not land as you | servers run as their own uids (61001, ...), kennel's containers as 65532; root only in the network-less staging step, with CHOWN and DAC_READ_SEARCH | `TestMCPTopology`, `TestCheckMCPUIDsRefusesYourUID`; e2e `TestMCP` |
 
 Not protected: **anything a tool can do.** A tool that runs arbitrary G-code, or SQL, gives the

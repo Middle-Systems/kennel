@@ -116,6 +116,9 @@ type OverrideInputs struct {
 	// AgentStatusDir is the host directory holding status.json for kennel-status, as a compose
 	// expression (decisions/0013).
 	AgentStatusDir string
+	// ClaudeManagedDir is the host directory holding Claude Code's managed settings, as a compose
+	// expression; empty when the agent is not Claude Code (decisions/0015).
+	ClaudeManagedDir string
 }
 
 // Override renders compose.override.yaml.
@@ -136,14 +139,15 @@ func Override(in OverrideInputs) (File, error) {
 	}
 	bind := c.Workspace.Mode == "bind"
 	view := struct {
-		Mounts      []Mount
-		Secrets     []SecretMount
-		HideState   bool
-		StateRel    string
-		MCPClient   string
-		MCPMounts   []MCPServiceMounts
-		AgentStatus string
-	}{Secrets: secrets, HideState: bind, StateRel: StateDirRel, AgentStatus: in.AgentStatusDir}
+		Mounts        []Mount
+		Secrets       []SecretMount
+		HideState     bool
+		StateRel      string
+		MCPClient     string
+		MCPMounts     []MCPServiceMounts
+		AgentStatus   string
+		ClaudeManaged string
+	}{Secrets: secrets, HideState: bind, StateRel: StateDirRel, AgentStatus: in.AgentStatusDir, ClaudeManaged: in.ClaudeManagedDir}
 	if len(c.MCP.Servers) > 0 {
 		mounts, err := mcpMounts(c, in.MCPSources)
 		if err != nil {

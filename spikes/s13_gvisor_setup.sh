@@ -40,7 +40,9 @@ probe="$(docker run --rm -v "$root:/vld" "$DL" sh -c 'ls /vld/containers | grep 
 [ "$probe" = "1" ] || stop "$root as seen by containers is not the daemon's data root (found $probe matches); staging there would prove nothing"
 echo "check:       $root is the daemon's data root (a container found itself in containers/)"
 
-base="https://storage.googleapis.com/gvisor/releases/release/latest/$arch"
+# Override with S13_GVISOR_URL (the directory holding runsc and runsc.sha512) if the layout moved.
+base="${S13_GVISOR_URL:-https://storage.googleapis.com/gvisor/releases/release/latest/$arch}"
+echo "download:    $base"
 docker run --rm -v "$root:/vld" "$DL" sh -c "
   set -e
   mkdir -p /vld/kennel-gvisor.new && cd /vld/kennel-gvisor.new
@@ -49,7 +51,24 @@ docker run --rm -v "$root:/vld" "$DL" sh -c "
   chmod 0755 runsc
   ./runsc --version
   rm -rf /vld/kennel-gvisor && mv /vld/kennel-gvisor.new /vld/kennel-gvisor
-" || { docker run --rm -v "$root:/vld" "$DL" rm -rf /vld/kennel-gvisor.new; stop "download or checksum failed; nothing was staged"; }
+" || {
+  docker run --rm -v "$root:/vld" "$DL" rm -rf /vld/kennel-gvisor.new
+  # Say which file failed and what the bucket really holds, so the next run can use the right URL.
+  echo
+  echo "diagnosis:"
+  docker run --rm "$DL" sh -c "
+    for u in '$base/runsc' '$base/runsc.sha512'; do
+      printf '  %s -> ' \"\$u\"; wget -q --spider \"\$u\" 2>&1 && echo found || echo 'not found'
+    done
+    echo '  what exists under gvisor/releases/ (first entries):'
+    wget -q -O- 'https://storage.googleapis.com/gvisor?prefix=releases/&delimiter=/' \
+      | tr '<' '\\n' | sed -n 's/^Prefix>//p' | head -20 | sed 's/^/    /'
+    echo '  and under releases/release/ (newest last):'
+    wget -q -O- 'https://storage.googleapis.com/gvisor?prefix=releases/release/&delimiter=/' \
+      | tr '<' '\\n' | sed -n 's/^Prefix>//p' | tail -5 | sed 's/^/    /'
+  "
+  stop "download or checksum failed; nothing was staged (paste the diagnosis above)"
+}
 
 cat <<EOF
 

@@ -387,10 +387,14 @@ func TestWarnings(t *testing.T) {
 		t.Fatal(err)
 	}
 	all := strings.Join(p.Warnings, "\n")
-	for _, want := range []string{"fsmonitor", "shell alias", "volume"} {
+	for _, want := range []string{"fsmonitor", "shell alias"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("missing warning about %q:\n%s", want, all)
 		}
+	}
+	// Volume mode is supported (seeding, `kennel fetch`): init must not tell people to avoid it.
+	if strings.Contains(all, "volume") {
+		t.Errorf("a stale volume-mode warning:\n%s", all)
 	}
 	// A gitfile (worktree) is flagged.
 	root2 := project(t, "node-vite", "w")

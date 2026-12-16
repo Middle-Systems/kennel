@@ -1,6 +1,7 @@
 # 0015: The secure path is the path of least resistance; capabilities are kennel's, not the agent's
 
-Status: accepted. Items 1 and 2 built (2026-12-15); item 3 waits on spike S14; items 4 and 5 proposed.
+Status: accepted. Items 1 and 2 built (2026-12-15), item 3 built after spike S14 passed (2026-12-16);
+items 4 and 5 proposed.
 
 ## Context
 
@@ -48,7 +49,7 @@ Two facts made the gap concrete:
    warning that always fires is not read. The opt-in `github` preset carries the warning to whoever
    enables it; whether it should exist at all is open.
 
-3. **The agent's MCP servers are kennel's declared ones** (waits on spike S14). Claude Code 2.1.286
+3. **The agent's MCP servers are kennel's declared ones** (built). Claude Code 2.1.286
    (checked in its binary) has managed settings that govern servers from every source (user,
    project and local config, `--mcp-config`, plugins, connectors): `allowManagedMcpServersOnly`
    makes `allowedMcpServers` readable only from managed settings, and an entry matches by exactly one
@@ -60,7 +61,13 @@ Two facts made the gap concrete:
    what it can execute; it can still run Playwright from Bash. What it removes is a self-configured,
    unaudited, persistent tool channel, and the "add this to your MCP config" request. Spike S14
    (`spikes/s14_mcp_lockdown.sh`) must show, from the real agent image, that an undeclared stdio
-   server is dropped and a declared http server survives, before this is generated.
+   server is dropped and a declared http server survives, before this is generated. It did, on Docker
+   Desktop with Claude Code 2.1.286: without managed settings `claude mcp list` showed both servers,
+   with them only the declared one. An empty `allowedMcpServers` means "no servers of the user's
+   own" (embedded documentation), so a project without MCP servers gets an empty list, never none.
+   `prepare` writes `.kennel/state/claude-code/managed-settings.json` for the `claude` preset; the
+   override mounts the directory read-only at `/etc/claude-code`; `verify` check 13 reads it in the
+   agent and requires exactly the declared URLs, and check 8 that nothing under it is writable.
 
 4. **A browser is a kennel capability, with its own policy** (proposed; spike). `browser:` in
    `.kennel/config.yaml` turns it on; nothing else is needed, which makes it the easiest of the

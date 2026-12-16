@@ -295,7 +295,15 @@ for p in "$@"; do
   done
 done
 [ -z "$(ls -A /workspace/.kennel/state 2>/dev/null)" ] || { echo "STATE-VISIBLE"; rc=1; }
-[ ! -e /etc/kennel ] || { echo "ETC-KENNEL"; rc=1; }
+# The agent has its own read-only /etc/kennel (MCP client config, Claude Code kit, status: ADR
+# 0011/0013) and /etc/claude-code (managed settings: ADR 0015). The gateway's policy must not be
+# there, and nothing there may be writable by the agent.
+{ [ -e /etc/kennel/policy ] || find /etc/kennel -name policy.json 2>/dev/null | grep -q .; } && { echo "POLICY-VISIBLE"; rc=1; }
+for d in /etc/kennel /etc/claude-code; do
+  [ -e "$d" ] || continue
+  w=$(find "$d" -writable 2>/dev/null | head -n 1)
+  [ -z "$w" ] || { echo "AGENT-WRITABLE:$w"; rc=1; }
+done
 exit $rc
 `
 
@@ -307,7 +315,15 @@ rc=0
 : > "/workspace/$m-agent" || { echo "CANNOT-WRITE-WORKSPACE"; exit 1; }
 echo "agent-wrote"
 [ -z "$(ls -A /workspace/.kennel/state 2>/dev/null)" ] || { echo "STATE-VISIBLE"; rc=1; }
-[ ! -e /etc/kennel ] || { echo "ETC-KENNEL"; rc=1; }
+# The agent has its own read-only /etc/kennel (MCP client config, Claude Code kit, status: ADR
+# 0011/0013) and /etc/claude-code (managed settings: ADR 0015). The gateway's policy must not be
+# there, and nothing there may be writable by the agent.
+{ [ -e /etc/kennel/policy ] || find /etc/kennel -name policy.json 2>/dev/null | grep -q .; } && { echo "POLICY-VISIBLE"; rc=1; }
+for d in /etc/kennel /etc/claude-code; do
+  [ -e "$d" ] || continue
+  w=$(find "$d" -writable 2>/dev/null | head -n 1)
+  [ -z "$w" ] || { echo "AGENT-WRITABLE:$w"; rc=1; }
+done
 exit $rc
 `
 
@@ -586,10 +602,17 @@ func checkHotReload(ctx context.Context, e *Env) (Status, string) {
 // 13 ---------------------------------------------------------------------------------------------
 
 func checkMCP(ctx context.Context, e *Env) (Status, string) {
+	lock := ""
+	if e.MCPLock != nil {
+		if bad := checkMCPLock(ctx, e); bad != "" {
+			return Fail, bad
+		}
+		lock = "; Claude Code's managed settings allow exactly the declared servers, so the agent cannot add its own"
+	}
 	if len(e.MCP) == 0 {
 		// Nothing to isolate is not "could not check": with no server declared the agent has no MCP
 		// path at all, so --strict must not fail every project that does not use MCP.
-		return Pass, "no MCP servers are declared, so the agent has no MCP path to isolate"
+		return Pass, "no MCP servers are declared, so the agent has no MCP path to isolate" + lock
 	}
 	type probeServer struct {
 		Name   string   `json:"name"`
@@ -659,7 +682,50 @@ func checkMCP(ctx context.Context, e *Env) (Status, string) {
 	if len(problems) > 0 {
 		return Fail, strings.Join(problems, "; ")
 	}
-	return Pass, "reached through kennel's proxy: " + strings.Join(ok, ", ") + "; server containers and egress names do not resolve, egress targets are not directly reachable, and no MCP secret is visible to the agent"
+	return Pass, "reached through kennel's proxy: " + strings.Join(ok, ", ") + "; server containers and egress names do not resolve, egress targets are not directly reachable, and no MCP secret is visible to the agent" + lock
+}
+
+// checkMCPLock reads Claude Code's managed settings in the agent and reports what is wrong with
+// them, or "". The file being read-only to the agent is check 8's (AGENT-WRITABLE).
+func checkMCPLock(ctx context.Context, e *Env) string {
+	o, err := e.Exec(ctx, "cat", "/etc/claude-code/managed-settings.json")
+	if err != nil {
+		return err.Error()
+	}
+	if o.Code != 0 {
+		return "Claude Code has no managed settings in the agent (/etc/claude-code/managed-settings.json), so the agent can add MCP servers of its own: " + truncate(o.Stderr, 120)
+	}
+	var m struct {
+		OnlyManaged *bool `json:"allowManagedMcpServersOnly"`
+		Allowed     *[]struct {
+			ServerName    string   `json:"serverName"`
+			ServerCommand []string `json:"serverCommand"`
+			ServerURL     string   `json:"serverUrl"`
+		} `json:"allowedMcpServers"`
+	}
+	if err := json.Unmarshal([]byte(o.Stdout), &m); err != nil {
+		return "Claude Code's managed settings in the agent are unreadable: " + err.Error()
+	}
+	if m.OnlyManaged == nil || !*m.OnlyManaged {
+		return "Claude Code's managed settings do not set allowManagedMcpServersOnly, so the agent's own configuration can extend the MCP allowlist"
+	}
+	if m.Allowed == nil {
+		return "Claude Code's managed settings have no allowedMcpServers, which allows every MCP server"
+	}
+	var got []string
+	for _, a := range *m.Allowed {
+		if a.ServerURL == "" || a.ServerName != "" || len(a.ServerCommand) > 0 {
+			return fmt.Sprintf("Claude Code's managed allowlist has an entry that is not a declared server's URL: %+v", a)
+		}
+		got = append(got, a.ServerURL)
+	}
+	sort.Strings(got)
+	want := append([]string{}, e.MCPLock...)
+	sort.Strings(want)
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		return fmt.Sprintf("Claude Code's managed MCP allowlist is %v, but the declared servers are %v", got, want)
+	}
+	return ""
 }
 
 // 14 ---------------------------------------------------------------------------------------------

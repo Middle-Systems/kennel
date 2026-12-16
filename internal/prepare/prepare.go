@@ -187,6 +187,12 @@ func Run(opts Options) (*Result, error) {
 	}
 	oi := gen.OverrideInputs{Config: cfg, Mounts: res.Protected.Mounts, SecretSources: secretSources, MCPSources: mcpSources,
 		AgentStatusDir: data.StateEnv() + "/agent"}
+	if cfg.Agent.Preset == "claude" {
+		if err := res.writeClaudeManaged(root, cfg); err != nil {
+			return nil, err
+		}
+		oi.ClaudeManagedDir = data.StateEnv() + "/claude-code"
+	}
 	if len(cfg.MCP.Servers) > 0 {
 		oi.MCPClientDir = data.StateEnv() + "/mcp/agent"
 	}
@@ -264,6 +270,21 @@ type writeResult struct {
 	path    string
 	changed bool
 	err     error
+}
+
+// writeClaudeManaged writes Claude Code's managed settings for the agent (decisions/0015).
+func (r *Result) writeClaudeManaged(root string, cfg *config.Config) error {
+	b, err := gen.ClaudeManagedSettings(cfg)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(root, filepath.FromSlash(gen.ClaudeManagedRel))
+	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // read by the agent's (different) user
+		return err
+	}
+	w := writeIf(filepath.Join(dir, "managed-settings.json"), b)
+	r.record(root, w)
+	return w.err
 }
 
 func writeIf(path string, content []byte) writeResult {

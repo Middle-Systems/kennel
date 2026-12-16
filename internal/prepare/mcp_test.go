@@ -213,3 +213,61 @@ func TestPrepareWritesAgentStatus(t *testing.T) {
 		t.Error("the status directory is not mounted into the agent")
 	}
 }
+
+func TestPrepareLocksClaudeCodeToTheDeclaredMCPServers(t *testing.T) {
+	type managed struct {
+		OnlyManaged *bool `json:"allowManagedMcpServersOnly"`
+		Allowed     *[]struct {
+			ServerURL string `json:"serverUrl"`
+		} `json:"allowedMcpServers"`
+	}
+	load := func(root string) managed {
+		t.Helper()
+		var m managed
+		if err := json.Unmarshal([]byte(read(t, root, ".kennel/state/claude-code/managed-settings.json")), &m); err != nil {
+			t.Fatal(err)
+		}
+		if m.OnlyManaged == nil || !*m.OnlyManaged || m.Allowed == nil {
+			t.Fatalf("the allowlist must be managed-only and present (absent means every server): %+v", m)
+		}
+		if ov := read(t, root, ".kennel/state/compose.override.yaml"); !strings.Contains(ov, "target: \"/etc/claude-code\"\n        read_only: true") {
+			t.Fatalf("managed settings are not mounted read-only at /etc/claude-code:\n%s", ov)
+		}
+		return m
+	}
+
+	// No servers declared: an empty allowlist, which allows none of the agent's own.
+	root := initialised(t, "go-http")
+	if _, err := Run(Options{Root: root}); err != nil {
+		t.Fatal(err)
+	}
+	if m := load(root); len(*m.Allowed) != 0 {
+		t.Errorf("no servers are declared, yet the allowlist has %+v", *m.Allowed)
+	}
+
+	// Declared servers: exactly their URLs, the ones the agent's --mcp-config points at.
+	withMCPConfig(t, root, t.TempDir(), true)
+	reinit(t, root)
+	if _, err := Run(Options{Root: root}); err != nil {
+		t.Fatal(err)
+	}
+	var client struct {
+		MCPServers map[string]struct{ URL string } `json:"mcpServers"`
+	}
+	if err := json.Unmarshal([]byte(read(t, root, ".kennel/state/mcp/agent/mcp.json")), &client); err != nil {
+		t.Fatal(err)
+	}
+	m := load(root)
+	got := map[string]bool{}
+	for _, a := range *m.Allowed {
+		got[a.ServerURL] = true
+	}
+	if len(got) != len(client.MCPServers) || len(got) != 2 {
+		t.Errorf("allowlist %v does not match the declared servers %v", got, client.MCPServers)
+	}
+	for name, s := range client.MCPServers {
+		if !got[s.URL] {
+			t.Errorf("declared server %s (%s) is not allowed: it would vanish from the agent", name, s.URL)
+		}
+	}
+}
