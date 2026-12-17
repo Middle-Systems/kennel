@@ -15,6 +15,11 @@ import (
 	"github.com/middle-systems/kennel/internal/proxy"
 )
 
+// HostDockerInternal is Docker's name for the machine running Docker. A remote MCP server on that
+// machine can be declared with it instead of a LAN address that differs per person and per DHCP
+// lease; kennel gives that server's proxy, and nothing else, the name on every engine.
+const HostDockerInternal = "host.docker.internal"
+
 // MCP limits and defaults (ADR 0011).
 const (
 	MaxMCPServers       = 8

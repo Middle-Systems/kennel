@@ -1,7 +1,7 @@
 # Per-session additions to compose.yaml, written by `kennel prepare`. Not committed.
 # Protected paths are mounted read-only over the writable workspace; each parent directory is
 # pinned as its own mount point so it cannot be renamed away and replaced (kennel docs: decisions/0002).
-{{- if or .Mounts .Secrets .MCPClient .MCPMounts .AgentStatus .ClaudeManaged}}
+{{- if or .Mounts .Secrets .MCPClient .MCPMounts .AgentStatus .ClaudeManaged .ConfigHashes}}
 services:
 {{- if or .Mounts .Secrets .MCPClient .AgentStatus .ClaudeManaged}}
   agent:
@@ -80,6 +80,12 @@ services:
         bind:
           create_host_path: false
 {{- end}}
+{{- end}}
+{{- range .ConfigHashes}}
+  # Reads its configuration only at start: the hash makes `kennel up` recreate it when that changes.
+  {{.Key}}:
+    labels:
+      dev.kennel.config: {{.Value | q}}
 {{- end}}
 {{- else}}
 services: {}

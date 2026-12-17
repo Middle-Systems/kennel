@@ -1,6 +1,8 @@
 package gen
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path"
@@ -147,7 +149,13 @@ func Override(in OverrideInputs) (File, error) {
 		MCPMounts     []MCPServiceMounts
 		AgentStatus   string
 		ClaudeManaged string
+		ConfigHashes  []KV
 	}{Secrets: secrets, HideState: bind, StateRel: StateDirRel, AgentStatus: in.AgentStatusDir, ClaudeManaged: in.ClaudeManagedDir}
+	hashes, err := mcpConfigHashes(c)
+	if err != nil {
+		return File{}, err
+	}
+	view.ConfigHashes = hashes
 	if len(c.Servers()) > 0 {
 		mounts, err := mcpMounts(c, in.MCPSources)
 		if err != nil {
@@ -164,6 +172,30 @@ func Override(in OverrideInputs) (File, error) {
 		return File{}, err
 	}
 	return File{Path: StateDirRel + "/compose.override.yaml", Content: []byte(Stamp("#", body)), Mode: 0o644, Kind: Generated}, nil
+}
+
+// mcpConfigHashes labels each MCP proxy and egress forwarder with a hash of the config file it reads.
+// They read it only at start, and `compose up` recreates a container only when its definition
+// changes, so without this a changed proxy.json (a new remote address, say) was never applied to a
+// running sandbox. The label puts the file's content into the definition.
+func mcpConfigHashes(c *config.Config) ([]KV, error) {
+	files, err := MCPStateFiles(c)
+	if err != nil {
+		return nil, err
+	}
+	m := map[string]string{}
+	for _, f := range files {
+		dir, name := path.Split(f.Path)
+		server := path.Base(dir)
+		sum := sha256.Sum256(f.Content)
+		switch name {
+		case "proxy.json":
+			m["mcpproxy-"+server] = hex.EncodeToString(sum[:])[:16]
+		case "egress.json":
+			m["mcpegress-"+server] = hex.EncodeToString(sum[:])[:16]
+		}
+	}
+	return sortedKV(m), nil
 }
 
 // ComposePath renders a host path the way `docker compose` wants it in an env file. Docker Desktop

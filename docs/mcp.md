@@ -56,6 +56,28 @@ kennel's image carries no CA bundle, so an `https` server always needs its CA. `
 be combined. The hop between the agent and kennel's proxy is plain HTTP on the sandbox's internal
 network; TLS runs from the proxy to the server.
 
+### A server on your own machine
+
+If the server runs on the machine that runs Docker (in its own compose project, say), don't commit
+that machine's LAN address: it differs per person and per DHCP lease. Use Docker's name for it:
+
+```yaml
+mcp:
+  servers:
+    - name: partsmith
+      remote: "https://host.docker.internal:8766/mcp"
+      tls: {ca: app_ca, client_cert: app_agent_cert, client_key: app_agent_key, server_name: partsmith}
+      secrets: [...]
+```
+
+Docker Desktop (Windows, macOS) resolves `host.docker.internal` for every container and reaches
+services the host has on 127.0.0.1. On Linux Docker Engine the name exists only in containers given
+`host-gateway`, which kennel gives that server's proxy and nothing else. It then reaches the host's
+Docker bridge address, so there the server must listen on more than 127.0.0.1 (a port published as
+`8766:8766`, not `127.0.0.1:8766:8766`). Either way the agent itself still cannot resolve or reach
+the host (`verify` check 10). The certificate does not have to name the address: `server_name` is
+what kennel checks it against.
+
 ## A server kennel runs (`image`)
 
 ```yaml

@@ -211,6 +211,11 @@ services:
 {{- else}}
       {{$m.Network}}: {}
 {{- end}}
+{{- if $m.HostGateway}}
+    # The server runs on the machine running Docker. Docker Desktop resolves this name itself;
+    # Linux Docker Engine only for a container given it. Only this proxy is: never the agent.
+    extra_hosts: ["host.docker.internal:host-gateway"]
+{{- end}}
 {{- if or (not $m.Remote) $m.Staged}}
     depends_on:
 {{- if not $m.Remote}}

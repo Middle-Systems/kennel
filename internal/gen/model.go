@@ -2,6 +2,7 @@ package gen
 
 import (
 	"fmt"
+	"net/url"
 	"path"
 	"sort"
 	"strings"
@@ -382,6 +383,10 @@ type MCPView struct {
 	EgressNet string
 	// Tmp is the size of the server's /tmp tmpfs.
 	Tmp string
+	// HostGateway: a remote server addressed as host.docker.internal (a service on the machine
+	// running Docker). Docker Desktop resolves that name itself; Linux Docker Engine only for a
+	// container given it, so this proxy, and nothing else, is.
+	HostGateway bool
 }
 
 // SecretsService stages the server's secrets; SecretsVolume holds them.
@@ -410,6 +415,9 @@ func mcpViews(c *config.Config, project string) []MCPView {
 			EgressNet: "egress", Tmp: "256m"}
 		if s.Builtin == config.BrowserName {
 			v.Image, v.Build, v.EgressNet, v.Tmp = BrowserImage(project), "./browser", "sandbox", "1g"
+		}
+		if u, err := url.Parse(s.Remote); err == nil && s.IsRemote() && strings.EqualFold(u.Hostname(), config.HostDockerInternal) {
+			v.HostGateway = true
 		}
 		v.Staged = len(s.Secrets) > 0 || s.CAFile != ""
 		v.StageUID, v.StageGID = config.KennelUID, config.KennelUID
