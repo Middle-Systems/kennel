@@ -268,7 +268,11 @@ func aptPackages(d *Data, r *detect.Result) []string {
 func secretsEnv(secrets []config.Secret) string {
 	var parts []string
 	for _, s := range secrets {
-		parts = append(parts, s.Name+":"+s.Env)
+		name := s.Name
+		if s.Optional {
+			name = "?" + name // the entrypoint skips it when it was not mounted
+		}
+		parts = append(parts, name+":"+s.Env)
 	}
 	return strings.Join(parts, ";")
 }
@@ -322,12 +326,8 @@ func agentEnv(d *Data) []KV {
 		env["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1"
 		env["DOTNET_NOLOGO"] = "1"
 	}
-	if c.Git.UserName != "" {
-		env["GIT_AUTHOR_NAME"], env["GIT_COMMITTER_NAME"] = c.Git.UserName, c.Git.UserName
-	}
-	if c.Git.UserEmail != "" {
-		env["GIT_AUTHOR_EMAIL"], env["GIT_COMMITTER_EMAIL"] = c.Git.UserEmail, c.Git.UserEmail
-	}
+	// The git identity is per person: it goes into the per-session override (GitEnv), never into the
+	// committed compose.yaml.
 	if d.SecretsEnv != "" {
 		env["KENNEL_SECRETS_ENV"] = d.SecretsEnv
 	}

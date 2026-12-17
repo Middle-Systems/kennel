@@ -59,6 +59,8 @@ container the agent cannot modify. See `PROJECT_SPEC.md` for scope and milestone
     kennel deny telemetry.example.org
     kennel status               # containers, network isolation, active policy, relaxations
     kennel shell                # a shell in the agent container
+    kennel fetch --apply        # volume mode: bring the agent's commits over; then `git push`
+                                # yourself (no push credential is ever in the sandbox: ADR 0016)
     kennel down [--volumes]
 
     kennel ports add 5173       # preview a dev server at http://localhost:5173 (hot reload works)

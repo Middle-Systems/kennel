@@ -76,3 +76,25 @@ func TestBrowserRejects(t *testing.T) {
 		t.Errorf("browser must be project-only: %v", err)
 	}
 }
+
+func TestPushCredentialsAreFlagged(t *testing.T) {
+	c := mustParse(t, `version: 1
+secrets:
+  - {name: github_token, source_file: ~/a, env: GH_TOKEN}
+  - {name: deploy, source_file: ~/b, env: GITLAB_TOKEN}
+  - {name: gh_pat, source_file: ~/c}
+  - {name: registry_read_token, source_file: ~/d, env: REGISTRY_TOKEN}
+  - {name: openai_key, source_file: ~/e, env: OPENAI_API_KEY}
+`, LayerProject)
+	got := strings.Join(c.PushCredentialWarnings(), "\n")
+	for _, want := range []string{`"github_token"`, `"deploy"`, `"gh_pat"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%s not flagged:\n%s", want, got)
+		}
+	}
+	for _, not := range []string{"registry_read_token", "openai_key"} {
+		if strings.Contains(got, not) {
+			t.Errorf("%s flagged:\n%s", not, got)
+		}
+	}
+}

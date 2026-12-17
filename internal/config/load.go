@@ -48,7 +48,7 @@ var (
 		"memory": {}, "pids_limit": {}, "audit_max_size_mb": {}, "audit_max_files": {},
 	}}
 	secretSchema = &strictyaml.Schema{Keys: map[string]strictyaml.Field{
-		"name": {}, "source_file": {}, "env": {},
+		"name": {}, "source_file": {}, "env": {}, "optional": {},
 	}}
 	gitSchema    = &strictyaml.Schema{Keys: map[string]strictyaml.Field{"user_name": {}, "user_email": {}}}
 	unsafeSchema = &strictyaml.Schema{Keys: map[string]strictyaml.Field{

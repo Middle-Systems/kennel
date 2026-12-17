@@ -93,6 +93,9 @@ reach and secrets: pin it by digest (required) and review it like a dependency.
 
 ## What it does NOT protect against
 
+- **Push credentials.** By design there are none in the sandbox (ADR 0016): the agent commits and
+  the person pushes from their own machine. A secret that looks like a git hosting token is flagged
+  by `prepare`; one declared anyway gives the agent whatever that token can do.
 - **Data sent to allowlisted hosts.** Anything allowed can receive anything (a push to a malicious
   repository on `github.com`, a package registry upload), and needs no credential of yours: a prompt
   injection can hand the agent an attacker's token. The allowlist is one list for everything in the

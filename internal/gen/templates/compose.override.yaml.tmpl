@@ -1,10 +1,17 @@
 # Per-session additions to compose.yaml, written by `kennel prepare`. Not committed.
 # Protected paths are mounted read-only over the writable workspace; each parent directory is
 # pinned as its own mount point so it cannot be renamed away and replaced (kennel docs: decisions/0002).
-{{- if or .Mounts .Secrets .MCPClient .MCPMounts .AgentStatus .ClaudeManaged .ConfigHashes}}
+{{- if or .Mounts .Secrets .MCPClient .MCPMounts .AgentStatus .ClaudeManaged .ConfigHashes .GitEnv}}
 services:
-{{- if or .Mounts .Secrets .MCPClient .AgentStatus .ClaudeManaged}}
+{{- if or .Mounts .Secrets .MCPClient .AgentStatus .ClaudeManaged .GitEnv}}
   agent:
+{{- if .GitEnv}}
+    # Your git identity, from your user config: per person, so here and not in compose.yaml.
+    environment:
+{{- range .GitEnv}}
+      {{.Key}}: {{.Value | q}}
+{{- end}}
+{{- end}}
     volumes:
 {{- range .Mounts}}
       - type: bind

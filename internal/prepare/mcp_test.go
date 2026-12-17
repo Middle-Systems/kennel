@@ -197,7 +197,7 @@ func TestPrepareWritesAgentStatus(t *testing.T) {
 	if raw["agent_image"] == "" || len(raw["agent_image"]) != 16 {
 		t.Errorf("agent_image: %q", raw["agent_image"])
 	}
-	for _, want := range []string{"inside kennel", "not a bug to work around", "do not ask the user to", `MCP server "printer" at http://printer:8080/mcp`, "Read-only by design"} {
+	for _, want := range []string{"inside kennel", "not a bug to work around", "do not ask the user to", "commit your work; do not push", `MCP server "printer" at http://printer:8080/mcp`, "Read-only by design"} {
 		if !strings.Contains(raw["context"], want) {
 			t.Errorf("context lacks %q:\n%s", want, raw["context"])
 		}

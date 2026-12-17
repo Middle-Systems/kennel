@@ -95,6 +95,7 @@ func agentContext(cfg *config.Config) string {
 	b.WriteString("- Network: only allowlisted hosts are reachable, through kennel's gateway proxy. A request refused with HTTP 403 and an X-Kennel-Reason header is the policy working, not a bug to work around.\n")
 	b.WriteString("- Do not try to widen the sandbox, and do not ask the user to: no allowlist entries, MCP servers, .mcp.json or settings changes, system packages, or tools that download browsers or binaries at run time. Each one weakens it for every later session. If a task cannot be done with what is here, stop and tell the user what you were doing and what was missing; they decide on their own machine.\n")
 	b.WriteString("- The user's machine, its local services and the local network are unreachable by design.\n")
+	b.WriteString("- Git: commit your work; do not push. The user pushes from their own machine with their own credentials, so none are in this sandbox: do not ask for a token, add a remote or set up credentials to push (decisions/0016).\n")
 	if cfg.Workspace.Mode == "volume" {
 		b.WriteString("- You work on your own copy of the repository. The user brings your work back with `kennel fetch`, which takes commits only: commit what should leave the sandbox.\n")
 	} else {

@@ -7,16 +7,19 @@
 package prepare
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/middle-systems/kennel/internal/config"
 	"github.com/middle-systems/kennel/internal/gen"
@@ -172,6 +175,12 @@ func Run(opts Options) (*Result, error) {
 		return nil, err
 	}
 	res.Warnings = append(res.Warnings, warns...)
+	res.Warnings = append(res.Warnings, cfg.PushCredentialWarnings()...)
+	for _, s := range cfg.Secrets {
+		if _, ok := secretSources[s.Name]; !ok && s.Optional {
+			res.Notes = append(res.Notes, fmt.Sprintf("secret %q: %s does not exist, so the agent does not get it (optional; create the file to opt in)", s.Name, s.SourceFile))
+		}
+	}
 
 	mcpSources, warns, err := resolveMCPSources(cfg)
 	if err != nil {
@@ -195,6 +204,10 @@ func Run(opts Options) (*Result, error) {
 	}
 	if len(cfg.Servers()) > 0 {
 		oi.MCPClientDir = data.StateEnv() + "/mcp/agent"
+	}
+	oi.GitName, oi.GitEmail = gitIdentity(root, cfg)
+	if cfg.Git.UserName == "" && cfg.Git.UserEmail == "" && (oi.GitName != "" || oi.GitEmail != "") {
+		res.Notes = append(res.Notes, fmt.Sprintf("the agent commits as %s <%s> (from your git config)", oi.GitName, oi.GitEmail))
 	}
 	override, err := gen.Override(oi)
 	if err != nil {
@@ -285,6 +298,27 @@ func (r *Result) writeClaudeManaged(root string, cfg *config.Config) error {
 	w := writeIf(filepath.Join(dir, "managed-settings.json"), b)
 	r.record(root, w)
 	return w.err
+}
+
+// gitIdentity is the agent's git identity: what the config sets, else what git on this machine
+// would use for this repository (repo-local, then global). Only user.name and user.email are read;
+// the git config itself is never handed to the sandbox (it can hold aliases and hooks that run
+// programs). No git, or nothing set: no identity, as before.
+func gitIdentity(root string, cfg *config.Config) (name, email string) {
+	name, email = cfg.Git.UserName, cfg.Git.UserEmail
+	get := func(key string) string {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, "git", "-C", root, "config", "--get", key).Output() //nolint:gosec // fixed argv
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(out))
+	}
+	if name == "" && email == "" {
+		name, email = get("user.name"), get("user.email")
+	}
+	return name, email
 }
 
 func writeIf(path string, content []byte) writeResult {
@@ -537,6 +571,9 @@ func resolveSecrets(cfg *config.Config) (map[string]string, []string, error) {
 	var warns []string
 	for _, s := range cfg.Secrets {
 		p, warn, err := resolveFile(fmt.Sprintf("secret %q", s.Name), s.SourceFile, true)
+		if err != nil && s.Optional && errors.Is(err, os.ErrNotExist) {
+			continue // not this person's: the agent simply does not get it (see optionalSecretNotes)
+		}
 		if err != nil {
 			return nil, nil, err
 		}
@@ -587,7 +624,7 @@ func resolveFile(label, p string, secret bool) (string, string, error) {
 	}
 	fi, err := os.Stat(p)
 	if err != nil {
-		return "", "", fmt.Errorf("%s: %s is not readable (%w). Create it, or remove it from .kennel/config.yaml", label, p, err)
+		return "", "", fmt.Errorf("%s: %s is not readable (%w). Create it, or remove it from .kennel/config.yaml (or mark it optional: true)", label, p, err)
 	}
 	if !fi.Mode().IsRegular() {
 		return "", "", fmt.Errorf("%s: %s is not a regular file", label, p)

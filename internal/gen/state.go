@@ -121,6 +121,9 @@ type OverrideInputs struct {
 	// ClaudeManagedDir is the host directory holding Claude Code's managed settings, as a compose
 	// expression; empty when the agent is not Claude Code (decisions/0015).
 	ClaudeManagedDir string
+	// GitName and GitEmail are the agent's git identity, resolved by the caller (config, else the
+	// host's own git config); empty leaves git unconfigured in the agent.
+	GitName, GitEmail string
 }
 
 // Override renders compose.override.yaml.
@@ -128,12 +131,17 @@ func Override(in OverrideInputs) (File, error) {
 	c := in.Config
 	var secrets []SecretMount
 	names := make([]string, 0, len(c.Secrets))
+	optional := map[string]bool{}
 	for _, s := range c.Secrets {
 		names = append(names, s.Name)
+		optional[s.Name] = s.Optional
 	}
 	sort.Strings(names)
 	for _, n := range names {
 		src, ok := in.SecretSources[n]
+		if !ok && optional[n] {
+			continue // an optional secret this person does not have
+		}
 		if !ok {
 			return File{}, fmt.Errorf("secret %q has no resolved source file", n)
 		}
@@ -150,12 +158,14 @@ func Override(in OverrideInputs) (File, error) {
 		AgentStatus   string
 		ClaudeManaged string
 		ConfigHashes  []KV
+		GitEnv        []KV
 	}{Secrets: secrets, HideState: bind, StateRel: StateDirRel, AgentStatus: in.AgentStatusDir, ClaudeManaged: in.ClaudeManagedDir}
 	hashes, err := mcpConfigHashes(c)
 	if err != nil {
 		return File{}, err
 	}
 	view.ConfigHashes = hashes
+	view.GitEnv = GitEnv(in.GitName, in.GitEmail)
 	if len(c.Servers()) > 0 {
 		mounts, err := mcpMounts(c, in.MCPSources)
 		if err != nil {
@@ -172,6 +182,19 @@ func Override(in OverrideInputs) (File, error) {
 		return File{}, err
 	}
 	return File{Path: StateDirRel + "/compose.override.yaml", Content: []byte(Stamp("#", body)), Mode: 0o644, Kind: Generated}, nil
+}
+
+// GitEnv is the agent's git identity. It is per person, so it lives in the per-session override,
+// never in compose.yaml, which is committed and shared.
+func GitEnv(name, email string) []KV {
+	env := map[string]string{}
+	if name != "" {
+		env["GIT_AUTHOR_NAME"], env["GIT_COMMITTER_NAME"] = name, name
+	}
+	if email != "" {
+		env["GIT_AUTHOR_EMAIL"], env["GIT_COMMITTER_EMAIL"] = email, email
+	}
+	return sortedKV(env)
 }
 
 // mcpConfigHashes labels each MCP proxy and egress forwarder with a hash of the config file it reads.

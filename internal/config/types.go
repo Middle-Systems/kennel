@@ -120,6 +120,9 @@ type Secret struct {
 	Name       string `yaml:"name" json:"name"`
 	SourceFile string `yaml:"source_file" json:"source_file"`
 	Env        string `yaml:"env,omitempty" json:"env"`
+	// Optional: given to the agent only if this person has SourceFile. A shared, committed config
+	// can declare a credential (visible to reviewers) that each person opts into by creating it.
+	Optional bool `yaml:"optional,omitempty" json:"optional"`
 }
 
 // MCP declares the MCP servers the agent may use (ADR 0011). The agent reaches each one only

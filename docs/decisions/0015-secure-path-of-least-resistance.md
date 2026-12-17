@@ -1,8 +1,8 @@
 # 0015: The secure path is the path of least resistance; capabilities are kennel's, not the agent's
 
 Status: accepted. Items 1 and 2 built (2026-12-15), item 3 built after spike S14 passed (2026-12-16);
-item 4 built after spike S15 passed (2026-12-16; not yet run live as a kennel sandbox); item 5
-proposed.
+item 4 built after spike S15 passed and run live with partsmith (2026-12-16); item 5
+rejected in favour of ADR 0016.
 
 ## Context
 
@@ -140,11 +140,10 @@ Two facts made the gap concrete:
    configuration for a `chromium` in `apt_packages` (requested by an agent): it would make the
    agent's own container the supported place for a browser.
 
-5. **Authenticated egress for hosts that accept writes** (proposed; own ADR). For a host the task
-   must write to (`git push` to `github.com`), the gateway terminates TLS for that host only, adds a
-   credential kennel holds (as the MCP remote forwarder does), and refuses any credential the agent
-   supplies. That is the only way an allowed write host stops being a drop box for an attacker's
-   token, and it also answers ADR 0014's open item (the agent's own credential lives in the sandbox).
+5. **Authenticated egress for hosts that accept writes** (rejected, 2026-12-17: ADR 0016). The idea
+   was a gateway that terminates TLS for one write host and adds a kennel-held credential. Instead,
+   no push credential is in the sandbox at all: the agent commits and the person pushes from their
+   own machine.
 
 ## What the user is responsible for
 
