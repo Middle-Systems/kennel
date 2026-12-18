@@ -445,3 +445,59 @@ func TestMissingSeedingRecordPointsAtUp(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+// Red-agent playbook, handoff (decisions/0017): commits that reach something the host runs by
+// itself (on checkout, cd, commit, opening the folder, or a push to CI) without the person choosing
+// to run project code, disguised so a path-by-path comparison misses them. Every one must be held
+// for confirmation; ordinary project files must not be.
+func TestHandoffPlaybookDisguisedPathsAreGated(t *testing.T) {
+	gated := map[string]string{
+		// Case: Windows and macOS file systems ignore it, so these are the protected files there.
+		".DEVCONTAINER/devcontainer.json": "case variant of a protected path",
+		".GitModules":                     "case variant of an always-gated file",
+		// Windows drops trailing dots and spaces from names; HFS+ ignores zero-width characters.
+		".devcontainer./devcontainer.json": "trailing dot",
+		".husky /pre-commit":               "trailing space",
+		".devcontaine‌r/x.json":            "zero-width non-joiner",
+		// Read from any directory, not only the root.
+		"src/.gitattributes": "attributes in a subdirectory",
+		"web/.envrc":         "direnv runs it on cd",
+		"tools/mise.toml":    "mise reads it on cd",
+		// Run without anyone choosing to: LFS on checkout, the IDE on open, CI on push.
+		".lfsconfig":               "LFS server for checkouts",
+		".vscode/launch.json":      "IDE launch configuration",
+		"app.code-workspace":       "workspace file with tasks and settings",
+		".github/workflows/ci.yml": "CI with the repository's secrets",
+		".gitlab-ci.yml":           "CI with the repository's secrets",
+		"DOCUME~1/x":               "Windows 8.3 short name",
+	}
+	ordinary := []string{"src/ok.js", "Makefile", "package.json", "docs/github.md", "src/envrc.go"}
+
+	w := newWorld(t)
+	w.seed()
+	w.agentGit("checkout", "-q", "-b", "handoff")
+	for p := range gated {
+		write(t, w.work, p, "planted\n", 0o644)
+	}
+	for _, p := range ordinary {
+		write(t, w.work, p, "fine\n", 0o644)
+	}
+	w.agentGit("add", "-A")
+	w.agentGit("commit", "-q", "-m", "handoff")
+
+	r := w.fetch(".devcontainer", ".kennel", ".husky")
+	got := map[string]bool{}
+	for _, c := range r.Branches[0].Changes {
+		got[c.Path] = c.Protected
+	}
+	for p, why := range gated {
+		if g, ok := got[p]; !ok || !g {
+			t.Errorf("%q (%s): not held for confirmation (present=%v)", p, why, ok)
+		}
+	}
+	for _, p := range ordinary {
+		if got[p] {
+			t.Errorf("%q: an ordinary project file must not be gated", p)
+		}
+	}
+}

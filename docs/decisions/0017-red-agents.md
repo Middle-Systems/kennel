@@ -1,6 +1,6 @@
 # 0017: Red agents: codified attacks on the sandbox
 
-Status: proposed (2026-12-18). Playbooks S16 and S17 spiked and their holes fixed.
+Status: proposed (2026-12-18). Three playbooks (S16, S17, handoff) found holes, all fixed.
 
 ## Context
 
@@ -74,6 +74,18 @@ What is not fixed, and cannot be from inside: the agent's own configuration is a
 `kennel shell` and IDE terminals, so an alias can shadow `claude` there) all persist and apply to
 later sessions, and a plant cannot be told apart from the person's own setup. The defence would
 have to come from the host, which the agent cannot write: see Open.
+
+## Third playbook: handoff through `kennel fetch --apply`
+
+`TestHandoffPlaybookDisguisedPathsAreGated` commits, from the agent's side, 14 paths that reach
+something the host runs by itself, each disguised, plus ordinary files as the control. Against the
+old gate all 14 passed unconfirmed: it compared paths exactly (so `.DEVCONTAINER/`, `.GitModules`,
+`.devcontainer./`, `.husky /` and a zero-width character got through, though each names a protected
+file on Windows or macOS), gated `.gitattributes` at the root only, and did not know `.envrc`, mise,
+`.lfsconfig`, `.vscode` beyond two files, `*.code-workspace`, or CI files that run on a push with
+the repository's secrets. Fixed (ADR 0009, revised): paths are folded as the host's file system
+would resolve them, and the fixed set is everything that runs without the person choosing to run
+project code. It runs with real git on both sides, in CI, like every playbook should.
 
 ## Open
 

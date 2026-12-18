@@ -12,7 +12,10 @@ A prompt-injected or misbehaving agent, or a malicious dependency script it runs
 1. contact arbitrary internet hosts,
 2. reach the host network, private networks or cloud metadata endpoints,
 3. reconfigure its own egress rules,
-4. plant config that the host later executes (protected paths: read-only mounts, parents pinned),
+4. plant config that the host later executes (protected paths: read-only mounts, parents pinned;
+   in volume mode, `kennel fetch --apply` holds changes to them and to everything else that runs by
+   itself, on checkout, `cd`, opening the folder or a push, compared as Windows and macOS resolve
+   paths: ADR 0009, ADR 0017),
 5. read host files or credentials that were not explicitly mounted.
 
 ## How the gateway enforces (1) and (2), and the tests that back each claim
