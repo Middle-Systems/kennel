@@ -7,6 +7,11 @@
 # Debian release and toolchain version are read from inside it. A tag that does not exist, or an
 # image on another Debian release than the base, is reported as FAIL and nothing is printed for it.
 #
+# dotnet is the exception: the agent image copies only /usr/share/dotnet out of it (a portable SDK
+# build), so its own distro does not matter, and Microsoft publishes .NET 10 for Ubuntu, not trixie.
+# What matters is that the copy runs on the new base with the packages kennel installs for it, so
+# that is what is checked: a throwaway image of exactly that creates, builds and runs a console app.
+#
 # Usage: bash scripts/update-pins.sh [release]    (default: trixie)
 export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' # Git Bash: keep /etc/... paths as they are
 
@@ -20,10 +25,27 @@ images=(
   "node|node:lts-$release-slim|node --version"
   "golang|golang:$release|go version"
   "rust|rust:slim-$release|rustc --version"
-  "dotnet|mcr.microsoft.com/dotnet/sdk:10.0-$release-slim mcr.microsoft.com/dotnet/sdk:10.0-$release|dotnet --version"
+  "dotnet|mcr.microsoft.com/dotnet/sdk:10.0-$release-slim mcr.microsoft.com/dotnet/sdk:10.0-$release mcr.microsoft.com/dotnet/sdk:10.0-noble|dotnet --version"
 )
 
+# The packages the agent image installs for dotnet (internal/gen/model.go, "dotnet").
+dotnet_apt="libicu76 libssl3t64 zlib1g libgcc-s1 libstdc++6"
+
+# dotnet_on_base <base ref> <dotnet ref>: build the base with dotnet copied in, then a console app.
+# No build context (the Dockerfile comes on stdin); the build's output is printed only on failure.
+dotnet_on_base() {
+  "$docker" build --progress=plain --no-cache - 2>&1 <<EOF
+FROM $2 AS sdk
+FROM $1
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates $dotnet_apt
+COPY --from=sdk /usr/share/dotnet /usr/share/dotnet
+ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+RUN /usr/share/dotnet/dotnet new console -o /tmp/app && /usr/share/dotnet/dotnet run --project /tmp/app
+EOF
+}
+
 fail=0
+base_ref=""
 consts=""
 versions=""
 want_debian=""
@@ -43,8 +65,16 @@ for entry in "${images[@]}"; do
   out="$("$docker" run --rm --network none --entrypoint sh "$ref" -c "cat /etc/debian_version; $vcmd" 2>&1)"
   deb="$(printf '%s\n' "$out" | head -n 1)"
   ver="$(printf '%s\n' "$out" | sed -n 2p)"
-  [ -z "$want_debian" ] && want_debian="${deb%%.*}"
-  if [ "${deb%%.*}" != "$want_debian" ]; then
+  [ -z "$want_debian" ] && want_debian="${deb%%.*}" base_ref="$ref"
+  if [ "$name" = dotnet ]; then
+    os="$("$docker" run --rm --network none --entrypoint sh "$ref" -c '. /etc/os-release; echo "$PRETTY_NAME"' 2>&1)"
+    if ! log="$(dotnet_on_base "$base_ref" "$ref")"; then
+      echo "FAIL  $name: the SDK from $os does not build a console app on Debian $want_debian with: $dotnet_apt"
+      printf '%s\n' "$log" | tail -n 25 | sed 's/^/        | /'
+      fail=1; continue
+    fi
+    deb="$want_debian (SDK copied from $os, console app built and run)"
+  elif [ "${deb%%.*}" != "$want_debian" ]; then
     echo "FAIL  $name: Debian $deb, but the base is Debian $want_debian ($ref)"; fail=1; continue
   fi
   echo "PASS  $name: Debian $deb${ver:+, $ver}"
