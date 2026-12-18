@@ -1,4 +1,4 @@
-# kennel:generated sha256=a14538e52c9f529b420b0af369e93312e80f8c57772c36ab40f72aa33e2741b1
+# kennel:generated sha256=27470b7ca9af366c13dc736f59363552a8227e19b9f36935b636a4433c5860da
 # Agent image for node-vite.
 # Built on the HOST network (not sandboxed). At run time the container is attached only to the
 # internal `sandbox` network, so it reaches the internet only through the gateway.
@@ -8,7 +8,7 @@
 ARG UID=1000
 ARG GID=1000
 
-FROM node:lts-bookworm-slim@sha256:0e0ff40c39bc087845bfb27465a0df4ea419520094bc35842ff83dd8cbe6f9b6 AS tool-node
+FROM node:lts-trixie-slim@sha256:733cc443cf6497f7bbaa3e522c0367f36a806b53713eae68cbc28bfbc5e8849b AS tool-node
 
 FROM tool-node AS agent-claude
 WORKDIR /opt/claude
@@ -17,7 +17,7 @@ COPY agent/claude/package.json agent/claude/package-lock.json* ./
 # a recorded sha512 integrity hash: `npm ci` fails if the registry serves different bytes.
 RUN npm ci --omit=dev --no-audit --no-fund
 
-FROM debian:bookworm-slim@sha256:3783cc01769c7b2b1b83a5c5ad96c815348e28ed7da68e2e3687004faa906251 AS agent
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS agent
 ARG UID
 ARG GID
 ENV DEBIAN_FRONTEND=noninteractive \

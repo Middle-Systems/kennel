@@ -2,7 +2,7 @@
 // content: base and toolchain images by digest, and the agent by a lockfile whose integrity
 // hashes make `npm ci` fail if the registry serves different bytes.
 //
-// Nothing here is fetched at run time. Refresh with scripts/update-pins.sh (images), by hand for
+// Nothing here is fetched at run time. Refresh with scripts/update-pins.sh (images; it prints the constants below), by hand for
 // the agent's lockfile, and with scripts/update-browser-lock.sh for the browser's; each is reviewed
 // like any other dependency change, and TestPinsAreWellFormed rejects tag-only references.
 package pins
@@ -54,23 +54,25 @@ func BrowserLock() (pkgJSON, lockJSON []byte) {
 // Toolchain versions inside the pinned images, for warnings when a repository asks for something
 // newer (the generated image sets GOTOOLCHAIN=local, so it never downloads a toolchain itself).
 const (
-	GoVersion     = "1.27.1"
-	NodeVersion   = "24.21.0"
-	RustVersion   = "1.98.1"
+	GoVersion     = "1.27.5"
+	NodeVersion   = "26.15.1"
+	RustVersion   = "1.100.1"
 	DotnetVersion = "9.0.318"
 )
 
 // Image names. Each value is "repository:tag@sha256:digest": the tag documents intent, the digest
-// is what is actually pulled (the tag can move; the digest cannot).
+// is what is actually pulled (the tag can move; the digest cannot). Every image is on the Debian
+// release of the base (13, trixie, since 2026-12-18), except the .NET SDK image, which only donates
+// its portable SDK tree (see Dotnet).
 const (
 	// Debian is the base of the agent image.
-	Debian = "debian:bookworm-slim@sha256:3783cc01769c7b2b1b83a5c5ad96c815348e28ed7da68e2e3687004faa906251"
-	// Node supplies Node.js (24.x LTS at pin time) both for node projects and to install the agent.
-	Node = "node:lts-bookworm-slim@sha256:0e0ff40c39bc087845bfb27465a0df4ea419520094bc35842ff83dd8cbe6f9b6"
-	// Golang supplies the Go toolchain (1.27.1 at pin time).
-	Golang = "golang:bookworm@sha256:69a7b9788769bec032d238959b61854e9ae87f57be9029ec04e9885fabf99195"
-	// Rust supplies the Rust toolchain (1.98.1 at pin time).
-	Rust = "rust:slim-bookworm@sha256:ff521445a372125ed4f76e1453a1f8098f2d05332d1601d30db1c1f62757e730"
+	Debian = "debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0"
+	// Node supplies Node.js (26.x LTS at pin time) both for node projects and to install the agent.
+	Node = "node:lts-trixie-slim@sha256:733cc443cf6497f7bbaa3e522c0367f36a806b53713eae68cbc28bfbc5e8849b"
+	// Golang supplies the Go toolchain (1.27.5 at pin time).
+	Golang = "golang:trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c"
+	// Rust supplies the Rust toolchain (1.100.1 at pin time).
+	Rust = "rust:slim-trixie@sha256:996ea1f6b13cbc7c6af06cca5e109a178aadc9717bfcd58ca64240f9bbc15e7c"
 	// Dotnet supplies the .NET SDK (9.0.318 at pin time).
 	Dotnet = "mcr.microsoft.com/dotnet/sdk:9.0-bookworm-slim@sha256:01fabc4758d1d74e39eda700c8463dae6241a61481f973683692ddcb59a5eeb7"
 )

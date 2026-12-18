@@ -249,7 +249,7 @@ func aptPackages(d *Data, r *detect.Result) []string {
 				}
 			}
 		case "dotnet":
-			add("libicu72", "libssl3", "zlib1g", "libgcc-s1", "libstdc++6")
+			add("libicu76", "libssl3t64", "zlib1g", "libgcc-s1", "libstdc++6") // trixie names; scripts/update-pins.sh checks them
 		case "ruby":
 			add("build-essential", "ruby-full", "libssl-dev", "libyaml-dev", "zlib1g-dev")
 		case "php":
