@@ -24,6 +24,7 @@ Rancher Desktop** — those columns are explicitly *pending*.
 | S13 | Docker Desktop done; Linux **pending** | **NO-GO on Docker Desktop** | Docker Desktop 4.92 stores a custom `runtimes` entry but its daemon never registers it, so gVisor cannot be used there (ADR 0014). Linux Docker Engine still to run: `spikes/s13_gvisor_setup.sh`, then `spikes/s13_gvisor.sh`. gVisor (`runsc`) for the agent container: presets' install and dev loops, cost on install-heavy work, whether it installs in Docker Desktop's VM, check 14 recognising it; and whether an escape into Docker Desktop's VM reaches host files (ADR 0014). |
 | S14 | done (Windows/Docker Desktop, Claude Code 2.1.286) | **GO** | `spikes/s14_mcp_lockdown.sh`: Claude Code's managed MCP allowlist, from the real agent image, drops an undeclared stdio server and keeps a declared http one (ADR 0015 item 3). |
 | S15 | done (Windows/Docker Desktop, Chromium 160, @playwright/mcp 0.0.87) | **GO** | `spikes/s15_browser.sh`: the browser capability (ADR 0015 item 4): WebGL without a GPU, Host through the relay, the browser container reaching only the forwarder (not the agent, the internet, or a host-local service), hardened Playwright MCP by service name, `--allowed-origins`. |
+| S16 | done (in the sandbox); render not tested | **hole, fixed** | `spikes/s16_statusline_spoof.sh`: an agent-planted `statusLine` printed before kennel's health mark and its control bytes reached the terminal, so the mark could be faked or hidden; fixed in `kennel-status` (ADR 0017), 10/10 after. |
 
 ## S1 — internal network isolation (`spikes/s1_internal_network.sh`, `s1b_host_reachability.sh`)
 
@@ -126,6 +127,18 @@ Added during M2. Linux/Docker only; Docker Desktop's file sharing may differ (S5
   the agent cannot write into it either (the tmpfs is root-owned `0755`). Nothing reaches the host.
 
 ## Pending spikes
+
+- **S16 (ADR 0017), in the sandbox (Windows / Docker Desktop, WSL2), 2026-12-18, 2/10.** The
+  installed `kennel-status`, a throwaway HOME and a `status.json` with two relaxations. Control:
+  the real mark reads `kennel ⚠ 2 relaxations`. A planted `statusLine` of plain `🐾 kennel ✓` is
+  drawn first (`🐾 kennel ✓ │ 🐾 kennel ⚠ 2 relaxations`). CR, `ESC[999C ESC[K` and an
+  unterminated OSC (`ESC]0;`) reach the terminal in colour and `NO_COLOR` modes; a planted
+  `ESC[8m` (conceal) is reset by kennel's separator in colour mode but not under `NO_COLOR`, where
+  kennel emits no escape at all (so an unterminated OSC there would swallow the mark in a terminal
+  that waits for BEL/ST). **Not tested:** whether Claude Code's status-line renderer honours these
+  bytes. After the fix (`KENNEL_STATUS=internal/gen/templates/agentkit/kennel-status.sh`): 10/10.
+  The first run of that also showed why the control stops the spike: the template file is not
+  executable, every call failed, and all nine attack checks "passed" on empty output.
 
 - **S15 (ADR 0015 item 4), Windows / Docker Desktop 4.92 (WSL2), 2026-12-16, 12/12 on the second
   run.** Image: `node:22-bookworm-slim`, `@playwright/mcp` 0.0.87, `@modelcontextprotocol/sdk`

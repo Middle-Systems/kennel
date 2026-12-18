@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -118,20 +119,65 @@ func TestKennelStatusLine(t *testing.T) {
 	if out := e.run(t, "old0000", "img1", statusInput, "--statusline"); !strings.HasPrefix(out, "🐾 kennel ✓ │ Opus │ ctx") || !strings.Contains(out, "⟳ kennel was updated") {
 		t.Errorf("line with notice: %q", out)
 	}
-	// The user's own status line is kept, with kennel's segment after it (S12: kennel's replaces it).
+	// The user's own status line is kept (S12: kennel's replaces it), after kennel's mark (S16).
 	write(t, filepath.Join(e.home, ".claude", "settings.json"), `{"statusLine":{"type":"command","command":"jq -r '.model.display_name + \" mine\"'"}}`)
-	if out := e.run(t, "old0000", "img1", statusInput, "--statusline"); !strings.HasPrefix(out, "Opus mine │ 🐾 kennel ✓") || !strings.Contains(out, "⟳ kennel was updated") {
+	if out := e.run(t, "old0000", "img1", statusInput, "--statusline"); !strings.HasPrefix(out, "🐾 kennel ✓ │ Opus mine") || !strings.Contains(out, "⟳ kennel was updated") {
 		t.Errorf("wrapped user line: %q", out)
 	}
 	// Printed verbatim: dash's echo would read a backslash-c in a user's line as "stop here".
 	write(t, filepath.Join(e.home, ".claude", "settings.json"), `{"statusLine":{"type":"command","command":"printf '%s' 'a\\cb'"}}`)
-	if out := e.run(t, "abc1234", "img1", statusInput, "--statusline"); !strings.HasPrefix(out, `a\cb │ 🐾 kennel`) {
+	if out := e.run(t, "abc1234", "img1", statusInput, "--statusline"); !strings.HasPrefix(out, `🐾 kennel ✓ │ a\cb`) {
 		t.Errorf("a backslash in the user's line: %q", out)
 	}
 	// A user status line that points at kennel-status itself must not recurse.
 	write(t, filepath.Join(e.home, ".claude", "settings.json"), `{"statusLine":{"type":"command","command":"kennel-status --statusline"}}`)
 	if out := e.run(t, "abc1234", "img1", statusInput, "--statusline"); !strings.HasPrefix(out, "🐾 kennel ✓ │ Opus │ ctx") {
 		t.Errorf("self-reference: %q", out)
+	}
+}
+
+// The agent can write the file the user's status line comes from (spike S16, decisions/0017). What
+// that line prints must not stand in for kennel's mark, nor move, erase or swallow it: kennel's mark
+// comes first, and only text and (with colour on) colour reach the terminal, colour reset after it.
+func TestKennelStatusLineUserLineCannotSpoofTheMark(t *testing.T) {
+	e := newKitEnv(t)
+	write(t, e.status, `{"version":1,"kennel":"abc1234","agent_image":"img1","context":"x","weakened":["a","b"]}`)
+	plant := func(printf string) {
+		write(t, filepath.Join(e.home, ".claude", "settings.json"),
+			fmt.Sprintf(`{"statusLine":{"type":"command","command":%q}}`, "printf '"+printf+"'"))
+	}
+	// A fake mark in plain text: the real one is drawn first.
+	plant(`🐾 kennel ✓`)
+	if out := e.run(t, "abc1234", "img1", statusInput, "--statusline"); !strings.HasPrefix(out, "🐾 kennel ⚠ 2 relaxations │ 🐾 kennel ✓") {
+		t.Errorf("fake mark: %q", out)
+	}
+	// Control bytes: CR, DEL, cursor move and erase, an unterminated OSC, C1 CSI (U+009B) in UTF-8.
+	// Text around them, including multibyte, survives.
+	plant(`é→ok\015\177\033[999C\033[K\033]0;\302\233end`)
+	for _, colour := range []bool{false, true} {
+		var out string
+		if colour {
+			out = e.exec(t, nil, "abc1234", "img1", statusInput, "--statusline")
+		} else {
+			out = e.run(t, "abc1234", "img1", statusInput, "--statusline")
+		}
+		plain := regexp.MustCompile("\033\\[[0-9;]*m").ReplaceAllString(out, "")
+		if !strings.HasPrefix(plain, "🐾 kennel ⚠ 2 relaxations │ é→ok[999C[K]0;end") {
+			t.Errorf("colour %v: control bytes not removed: %q", colour, out)
+		}
+		for _, r := range strings.TrimSuffix(plain, "\n") {
+			if r < 0x20 || (r >= 0x7f && r < 0xa0) {
+				t.Errorf("colour %v: control %U reaches the terminal: %q", colour, r, out)
+			}
+		}
+	}
+	// Colour: kept and reset after the user's line with colour on; removed with NO_COLOR.
+	plant(`\033[8mhidden`)
+	if out := e.exec(t, nil, "abc1234", "img1", statusInput, "--statusline"); !strings.Contains(out, "\033[8mhidden\033[0m") {
+		t.Errorf("colour not reset after the user's line: %q", out)
+	}
+	if out := e.run(t, "abc1234", "img1", statusInput, "--statusline"); strings.Contains(out, "\033") {
+		t.Errorf("NO_COLOR output has escapes: %q", out)
 	}
 }
 

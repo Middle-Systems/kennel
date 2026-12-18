@@ -1,4 +1,4 @@
-# kennel:generated sha256=78f7e747acec6178ddad9e6513775de8be40d8943efa30275909484f1f3b9e59
+# kennel:generated sha256=826c902a971a7904695756e3ada68437fa7ad98908200280a7e84b8443f670d4
 # Agent image for rust-axum.
 # Built on the HOST network (not sandboxed). At run time the container is attached only to the
 # internal `sandbox` network, so it reaches the internet only through the gateway.
@@ -122,6 +122,36 @@ user_statusline() {
   done
 }
 
+# sanitize: the user's status line as text the terminal only prints. The agent can write the file
+# that line comes from, so every control byte (C0, DEL, C1 in UTF-8) is dropped, except colour
+# (ESC [ digits ; m), which is kept only when colour is on. Otherwise a carriage return, a cursor
+# move or an unterminated OSC could overdraw or swallow kennel's mark (spike S16).
+sanitize() {
+  LC_ALL=C awk -v e="$esc" -v keep="$c_off" '
+    BEGIN {
+      for (i = 1; i < 32; i++) ctl = ctl sprintf("%c", i)
+      ctl = ctl sprintf("%c", 127)
+      for (i = 128; i < 160; i++) c1 = c1 sprintf("%c", i)
+      lead = sprintf("%c", 194)
+      sgr = "^" e "[[][0-9;]*m"
+    }
+    {
+      s = $0; out = ""
+      while (s != "") {
+        if (match(s, sgr)) {
+          if (keep != "") out = out substr(s, 1, RLENGTH)
+          s = substr(s, RLENGTH + 1)
+          continue
+        }
+        c = substr(s, 1, 1)
+        if (c == lead && index(c1, substr(s, 2, 1)) > 0) { s = substr(s, 3); continue }
+        if (index(ctl, c) == 0) out = out c
+        s = substr(s, 2)
+      }
+      printf "%s", out
+    }'
+}
+
 # bar <percent>: eight cells, green / amber / red as it fills.
 bar() {
   pct=${1%%.*}
@@ -193,12 +223,13 @@ EOF
   if [ -n "$cmd" ]; then
     run=sh
     command -v bash >/dev/null 2>&1 && run=bash
-    mine=$(printf '%s' "$input" | "$run" -c "$cmd" 2>/dev/null | head -n 1)
+    mine=$(printf '%s' "$input" | "$run" -c "$cmd" 2>/dev/null | head -n 1 | sanitize)
   fi
   if [ -n "$mine" ]; then
-    # Yours, then kennel's compact segment: health, add-ons.
-    add "$mine"
+    # kennel's mark first, so nothing your line prints can stand in for it (decisions/0017), then
+    # yours with its colour reset, then kennel's add-ons.
     add "$(health)"
+    add "$mine$c_off"
     add "$(addons)"
   else
     add "$(health)"

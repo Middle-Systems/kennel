@@ -38,6 +38,11 @@ not a nicety. Refresh cadence is event-driven (no timer setting in this version)
    `context_window.used_percentage`, and kennel's notices. If the user has their own `statusLine`
    in `~/.claude/settings.json`, it runs that and appends kennel's segment: it never replaces it.
 
+   Revised 2026-12-18 (ADR 0017, spike S16): the agent can write the file the user's line comes
+   from, so kennel's mark now comes **first** and the user's line after it, with every control byte
+   but colour removed (colour too under `NO_COLOR`) and colour reset after it. Before, a planted
+   line could print a fake `🐾 kennel ✓` ahead of the real mark, or overdraw or swallow it.
+
    Revised 2026-12-16, against the status line input Claude Code 2.1.286 documents in its binary:
    `🐾 kennel ✓ │ model │ ctx ▰▰▰▱▱▱▱▱ 42% │ 5h ▰▰▰▰▰▰▰▱ 91% ↻ 2h10m │ ✦ 2 skills │ ⛭ printer ·
    browser`. The kennel mark is the sandbox's health: `✓`, or in amber `⚠ N relaxations` when
