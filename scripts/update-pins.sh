@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Resolve kennel's pinned images (internal/pins/pins.go) to digests and read the versions inside them.
+# Run on a machine with Docker and registry access, never in the sandbox. Changes nothing: it prints
+# the const blocks for pins.go, which are then reviewed like any other dependency change.
+#
+# For each image: the tag is resolved to its digest, the image is pulled by that digest, and the
+# Debian release and toolchain version are read from inside it. A tag that does not exist, or an
+# image on another Debian release than the base, is reported as FAIL and nothing is printed for it.
+#
+# Usage: bash scripts/update-pins.sh [release]    (default: trixie)
+export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' # Git Bash: keep /etc/... paths as they are
+
+release="${1:-trixie}"
+docker="$(command -v docker)"
+if [ -z "$docker" ]; then echo "STOP: docker not found on PATH" >&2; exit 1; fi
+
+# name | candidate tags, first that exists wins | command printing the toolchain version
+images=(
+  "debian|debian:$release-slim|true"
+  "node|node:lts-$release-slim|node --version"
+  "golang|golang:$release|go version"
+  "rust|rust:slim-$release|rustc --version"
+  "dotnet|mcr.microsoft.com/dotnet/sdk:10.0-$release-slim mcr.microsoft.com/dotnet/sdk:10.0-$release|dotnet --version"
+)
+
+fail=0
+consts=""
+versions=""
+want_debian=""
+for entry in "${images[@]}"; do
+  IFS='|' read -r name tags vcmd <<<"$entry"
+  ref=""
+  for tag in $tags; do
+    digest="$("$docker" buildx imagetools inspect "$tag" --format '{{.Manifest.Digest}}' 2>/dev/null)"
+    if [ -n "$digest" ]; then ref="$tag@$digest"; break; fi
+  done
+  if [ -z "$ref" ]; then
+    echo "FAIL  $name: none of these tags exists: $tags"; fail=1; continue
+  fi
+  if ! "$docker" pull -q "$ref" >/dev/null 2>&1; then
+    echo "FAIL  $name: could not pull $ref"; fail=1; continue
+  fi
+  out="$("$docker" run --rm --network none --entrypoint sh "$ref" -c "cat /etc/debian_version; $vcmd" 2>&1)"
+  deb="$(printf '%s\n' "$out" | head -n 1)"
+  ver="$(printf '%s\n' "$out" | sed -n 2p)"
+  [ -z "$want_debian" ] && want_debian="${deb%%.*}"
+  if [ "${deb%%.*}" != "$want_debian" ]; then
+    echo "FAIL  $name: Debian $deb, but the base is Debian $want_debian ($ref)"; fail=1; continue
+  fi
+  echo "PASS  $name: Debian $deb${ver:+, $ver}"
+  consts="$consts	$name = \"$ref\""$'\n'
+  [ -n "$ver" ] && versions="$versions	$name: $ver"$'\n'
+done
+
+echo
+echo "---- paste everything below this line back (pins.go names: Debian, Node, Golang, Rust, Dotnet)"
+printf '%s' "$consts"
+echo "---- toolchain versions"
+printf '%s' "$versions"
+if [ "$fail" -ne 0 ]; then echo "---- INCOMPLETE: see FAIL lines above"; fi
