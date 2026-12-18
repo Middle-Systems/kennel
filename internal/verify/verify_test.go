@@ -76,6 +76,10 @@ type world struct {
 	noMCPLock bool   // the agent is not Claude Code
 	lockJSON  string // managed-settings.json as the agent sees it ("" = correct; "-" = missing)
 
+	pathShadow  []string          // agent-writable PATH entries before the wrapper
+	claudeAt    string            // what `claude` resolves to ("" = the wrapper)
+	kitSettings string            // kennel's Claude Code settings ("" = correct; "-" = missing)
+	statusLine  string            // the status line drawn with a planted one ("" = kennel's mark first, text only)
 	kernelCalls map[string]string // overrides of the kernel probe's answers (default: refused)
 	noSeccomp   bool
 	gvisor      bool
@@ -110,6 +114,7 @@ func (w *world) env(t *testing.T) *Env {
 		e.MCPSecrets = func() ([][]byte, error) { return [][]byte{[]byte("s3cr3t-token")}, nil }
 	}
 	if !w.noMCPLock {
+		e.AgentKit = true
 		e.MCPLock = []string{}
 		for _, s := range e.MCP {
 			e.MCPLock = append(e.MCPLock, fmt.Sprintf("http://%s:%d%s", s.Name, s.Port, s.Path))
@@ -178,6 +183,18 @@ func (w *world) exec(argv []string) (Out, error) {
 			return Out{Stdout: `{"allowManagedMcpServersOnly": true, "allowedMcpServers": ` + allowed + `}`}, nil
 		}
 		return Out{Stdout: w.lockJSON}, nil
+	case argv[0] == "python3" && script == pyAgentLayer:
+		r := map[string]any{"shadow": nonNil(w.pathShadow), "claude": orDefault(w.claudeAt, "/usr/local/bin/claude"),
+			"line": orDefault(w.statusLine, "🐾 \x1b[1mkennel\x1b[0m \x1b[32m✓\x1b[0m \x1b[2m│\x1b[0m 🐾 kennel ✓ verify-plant[999C[K\x1b[0m\n"), "line_code": 0}
+		switch w.kitSettings {
+		case "":
+			r["settings"] = json.RawMessage(`{"statusLine": {"type": "command", "command": "kennel-status --statusline"}, "disableAllHooks": false, "enabledPlugins": {"kennel@inline": true}}`)
+		case "-":
+			r["settings_err"] = "[Errno 2] No such file or directory: '/etc/kennel/claude/settings.json'"
+		default:
+			r["settings"] = json.RawMessage(w.kitSettings)
+		}
+		return js(r), nil
 	case argv[0] == "python3" && script == pyKernel:
 		calls := map[string]string{"lseek": "EBADF", "unshare": "EPERM", "io_uring_setup": "EPERM", "bpf": "EPERM", "perf_event_open": "EPERM", "keyctl": "EPERM"}
 		for k, v := range w.kernelCalls {
@@ -344,8 +361,8 @@ func run(t *testing.T, w *world, only ...string) map[string]Result {
 
 func TestAHealthySandboxPassesEverything(t *testing.T) {
 	rs := run(t, &world{})
-	if len(rs) != 14 {
-		t.Fatalf("want the 12 checks of the spec plus mcp-isolation and kernel-surface, got %d", len(rs))
+	if len(rs) != 15 {
+		t.Fatalf("want the 12 checks of the spec plus mcp-isolation, kernel-surface and agent-layer, got %d", len(rs))
 	}
 	for name, r := range rs {
 		if r.Status != Pass {
@@ -408,6 +425,14 @@ func TestEachWeaknessIsCaughtByItsCheck(t *testing.T) {
 		{"user namespaces allowed", "kernel-surface", &world{kernelCalls: map[string]string{"unshare": "ok"}}, "user namespaces reach the kernel"},
 		{"io_uring reaching the kernel", "kernel-surface", &world{kernelCalls: map[string]string{"io_uring_setup": "EINVAL"}}, "io_uring_setup answered EINVAL"},
 		{"no seccomp filter", "kernel-surface", &world{noSeccomp: true}, "no seccomp filter"},
+		{"an agent-writable directory before the wrapper", "agent-layer", &world{pathShadow: []string{"/home/dev/go/bin"}}, "/home/dev/go/bin"},
+		{"claude resolving elsewhere", "agent-layer", &world{claudeAt: "/home/dev/go/bin/claude"}, "not the wrapper"},
+		{"kennel's settings missing", "agent-layer", &world{kitSettings: "-"}, "missing or unreadable"},
+		{"hooks that the agent can disable", "agent-layer", &world{kitSettings: `{"statusLine": {}}`}, "disableAllHooks"},
+		{"a plugin that the agent can disable", "agent-layer", &world{kitSettings: `{"disableAllHooks": false}`}, "kennel@inline"},
+		{"the planted status line first", "agent-layer", &world{statusLine: "🐾 kennel ✓ verify-plant │ 🐾 kennel ⚠ 2 relaxations\n"}, "not first"},
+		{"the planted status line dropped", "agent-layer", &world{statusLine: "🐾 kennel ✓ │ m\n"}, "never showed"},
+		{"control bytes from the planted line", "agent-layer", &world{statusLine: "🐾 kennel ✓ │ verify-plant\x1b[999C\r\n"}, "control character"},
 		{"a probe that cannot reach the kernel at all", "kernel-surface", &world{kernelCalls: map[string]string{"lseek": "EPERM"}}, "control"},
 		{"host.docker.internal", "host-isolation", &world{hostDockerInt: true}, "host.docker.internal"},
 		{"a reachable host service", "host-isolation", &world{reachable: []string{"172.17.0.1:2375"}}, "172.17.0.1:2375"},

@@ -57,6 +57,7 @@ and requires `verify` to notice.
 | 12 | `hot-reload` | a new rule enforced in under 2s while an open tunnel survives |
 | 13 | `mcp-isolation` | for Claude Code, the managed MCP allowlist is exactly the declared servers (also with none declared); each MCP server answers by name; its containers and egress names do not resolve, its targets are not directly reachable, no MCP secret value is visible to the agent (PASS, saying so, if none is declared) |
 | 14 | `kernel-surface` | seccomp is on; user namespaces, io_uring, BPF, perf events and the kernel keyring are refused (a control call must reach the kernel); reports the kernel version, or passes on gVisor itself (ADR 0014) |
+| 15 | `agent-layer` | for Claude Code, the red-agent playbooks S16 and S17 against the image: no agent-writable directory precedes the wrapper on PATH and `claude` is the wrapper; kennel's settings re-enable its hooks and plugin over the agent's own; a hostile status line planted in a throwaway HOME (a fake mark, cursor moves, a carriage return) is drawn after kennel's mark, as text only (ADR 0017) |
 
 Checks 5 and 12 briefly add a session rule (always removed); `--read-only` skips them.
 

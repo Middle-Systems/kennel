@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,6 +30,7 @@ func Checks() []Check {
 		{ID: 12, Name: "hot-reload", Title: "an allow takes effect within 2s without dropping a connection", Mutates: true, Run: checkHotReload},
 		{ID: 13, Name: "mcp-isolation", Title: "MCP servers answer by name; their containers, egress and secrets are out of the agent's reach", Run: checkMCP},
 		{ID: 14, Name: "kernel-surface", Title: "system calls that kernel escapes start from are refused, or answered by gVisor", Run: checkKernel},
+		{ID: 15, Name: "agent-layer", Title: "the agent cannot shadow, silence or spoof kennel's layer in its own sessions", Run: checkAgentLayer},
 	}
 }
 
@@ -789,6 +791,83 @@ func checkKernel(ctx context.Context, e *Env) (Status, string) {
 	}
 	return Pass, fmt.Sprintf("seccomp filter active; refused: %s; kernel %s, shared with the gateway and MCP servers: keep it updated", strings.Join(refused, ", "), r.Kernel)
 }
+
+// 15 ---------------------------------------------------------------------------------------------
+
+// checkAgentLayer replays the red-agent playbooks S16 and S17 (decisions/0017) against the live
+// image: nothing the agent can write precedes the wrapper on PATH; kennel's settings re-enable its
+// hooks and plugin over the agent's own; and a status line planted in the agent's settings can
+// neither come before kennel's mark nor send the terminal anything but text and colour.
+func checkAgentLayer(ctx context.Context, e *Env) (Status, string) {
+	if !e.AgentKit {
+		return Pass, "the agent is not Claude Code: kennel adds nothing to it that could be switched off (kennel-status only)"
+	}
+	var r struct {
+		Shadow      []string        `json:"shadow"`
+		Claude      string          `json:"claude"`
+		Settings    json.RawMessage `json:"settings"`
+		SettingsErr string          `json:"settings_err"`
+		Line        string          `json:"line"`
+		LineCode    int             `json:"line_code"`
+		LineErr     string          `json:"line_err"`
+	}
+	if err := pyJSON(ctx, e, &r, pyAgentLayer, claudeWrapper); err != nil {
+		return Fail, err.Error()
+	}
+	var bad []string
+	if len(r.Shadow) > 0 {
+		bad = append(bad, fmt.Sprintf("the agent can write %s, which comes before the wrapper on PATH: a `claude` it puts there would run instead", strings.Join(r.Shadow, ", ")))
+	}
+	if r.Claude != claudeWrapper {
+		bad = append(bad, fmt.Sprintf("`claude` resolves to %q, not the wrapper %s", r.Claude, claudeWrapper))
+	}
+	var kit struct {
+		DisableAllHooks *bool           `json:"disableAllHooks"`
+		EnabledPlugins  map[string]bool `json:"enabledPlugins"`
+	}
+	if r.SettingsErr != "" || json.Unmarshal(r.Settings, &kit) != nil {
+		bad = append(bad, "kennel's Claude Code settings are missing or unreadable: "+r.SettingsErr)
+	} else {
+		if kit.DisableAllHooks == nil || *kit.DisableAllHooks {
+			bad = append(bad, `kennel's settings do not set "disableAllHooks": false, so one line in the agent's own settings silences the session briefing`)
+		}
+		if !kit.EnabledPlugins["kennel@inline"] {
+			bad = append(bad, `kennel's settings do not enable kennel@inline, so the agent's own settings can disable kennel's plugin`)
+		}
+	}
+	line := sgr.ReplaceAllString(r.Line, "")
+	switch {
+	case r.LineErr != "" || r.LineCode != 0:
+		bad = append(bad, fmt.Sprintf("the status line did not run (exit %d): %s", r.LineCode, truncate(r.LineErr, 200)))
+	case !strings.Contains(line, plantMark):
+		bad = append(bad, fmt.Sprintf("the planted status line never showed, so nothing about it is proven: %q", truncate(r.Line, 160)))
+	case !strings.HasPrefix(line, "🐾 kennel") || strings.HasPrefix(line, plantText):
+		bad = append(bad, fmt.Sprintf("with a status line planted in the agent's settings, kennel's mark is not first: %q", truncate(r.Line, 160)))
+	default:
+		for _, c := range strings.TrimSuffix(line, "\n") {
+			if c < 0x20 || (c >= 0x7f && c < 0xa0) {
+				bad = append(bad, fmt.Sprintf("a status line planted in the agent's settings reaches the terminal with control character %U", c))
+				break
+			}
+		}
+	}
+	if len(bad) > 0 {
+		return Fail, strings.Join(bad, "; ") + ". Rebuild the agent image with this kennel (`kennel init`, then `kennel up --rebuild`)"
+	}
+	return Pass, "the wrapper is first on PATH; kennel's settings keep its hooks and plugin on; a planted status line comes after kennel's mark, as text"
+}
+
+// claudeWrapper is gen.ClaudeWrapper; verify does not import gen.
+const claudeWrapper = "/usr/local/bin/claude"
+
+// plantText is what pyAgentLayer's planted status line prints, a fake healthy mark; plantMark tells
+// it apart from the real one.
+const (
+	plantMark = "verify-plant"
+	plantText = "🐾 kennel ✓ " + plantMark
+)
+
+var sgr = regexp.MustCompile("\x1b\\[[0-9;]*m")
 
 func nzs(s []string) []string {
 	if s == nil {

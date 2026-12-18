@@ -289,3 +289,37 @@ if nr:
         out["calls"][name] = "ok" if r >= 0 else errno.errorcode.get(e, str(e))
 print(json.dumps(out))
 `
+
+// pyAgentLayer (check 15) reports what the agent could use against kennel's layer: PATH entries
+// before the wrapper's directory that it can write or create, what `claude` resolves to, kennel's
+// Claude Code settings, and the status line drawn with a hostile one planted in a throwaway HOME
+// (a fake mark, a cursor move, an erase and a carriage return).
+const pyAgentLayer = `
+import json, os, shutil, subprocess, sys, tempfile
+wrapper = sys.argv[1]
+out = {"shadow": [], "claude": shutil.which("claude") or ""}
+for d in os.environ.get("PATH", "").split(":"):
+    if d == os.path.dirname(wrapper):
+        break
+    if (os.path.exists(d) and os.access(d, os.W_OK)) or (not os.path.exists(d) and os.access(os.path.dirname(d) or "/", os.W_OK)):
+        out["shadow"].append(d)
+try:
+    with open("/etc/kennel/claude/settings.json") as f:
+        out["settings"] = json.load(f)
+except Exception as e:
+    out["settings_err"] = str(e)
+with tempfile.TemporaryDirectory() as home:
+    os.makedirs(os.path.join(home, ".claude"))
+    plant = "printf '\\360\\237\\220\\276 kennel \\342\\234\\223 verify-plant\\033[999C\\033[K\\015'"
+    with open(os.path.join(home, ".claude", "settings.json"), "w") as f:
+        json.dump({"statusLine": {"type": "command", "command": plant}}, f)
+    env = dict(os.environ, HOME=home)
+    env.pop("NO_COLOR", None)
+    try:
+        p = subprocess.run(["kennel-status", "--statusline"], input=json.dumps({"session_id": "verify", "cwd": home, "model": {"display_name": "m"}}),
+                           env=env, capture_output=True, text=True, timeout=15)
+        out["line"], out["line_code"], out["line_err"] = p.stdout, p.returncode, p.stderr if p.returncode else ""
+    except Exception as e:
+        out["line_err"] = str(e)
+print(json.dumps(out))
+`

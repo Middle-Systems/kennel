@@ -87,6 +87,14 @@ the repository's secrets. Fixed (ADR 0009, revised): paths are folded as the hos
 would resolve them, and the fixed set is everything that runs without the person choosing to run
 project code. It runs with real git on both sides, in CI, like every playbook should.
 
+## Live replay: `verify` check 15
+
+The playbooks above run as unit tests in CI, against kennel's own files. `verify` check 15
+(`agent-layer`) replays S16 and S17 against the image a sandbox actually runs, so an image built
+before the fixes, or edited by hand, fails where the person looks: on their own sandbox. Run against
+this sandbox before its rebuild, it reported exactly the S17 holes and passed the S16 status line.
+The handoff playbook needs both sides of `kennel fetch`, so it stays a test with real git.
+
 ## Open
 
 - Whether Claude Code's renderer honoured these bytes was not tested (S16, manual step); the fix

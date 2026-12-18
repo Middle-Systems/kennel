@@ -26,7 +26,7 @@ container the agent cannot modify. See `PROJECT_SPEC.md` for scope and milestone
 - `kennel fetch [--apply]`: in volume mode, imports the agent's commits (strictly verified) as
   `refs/kennel/*` and shows what changed; `--apply` fast-forwards and stops at protected files
   (ADR 0009).
-- `kennel verify`: fourteen escape attempts against the live sandbox, each reported PASS, FAIL or
+- `kennel verify`: fifteen escape attempts against the live sandbox, each reported PASS, FAIL or
   SKIP (never a silent pass); `--strict` for CI. Also `kennel policy lint`.
 - `kennel prepare`: compiles the effective policy, writes the per-session compose override
   (read-only protected-path mounts, secrets, state hidden from the agent) and pre-creates cache

@@ -101,6 +101,7 @@ func VerifyEnv(ctx context.Context, e Env, root string, mutate bool) (*verify.En
 	ve.MCP, ve.MCPSecrets = mcpVerify(p.Cfg)
 	if p.Cfg.Agent.Preset == "claude" {
 		ve.MCPLock = gen.ClaudeManagedURLs(p.Cfg)
+		ve.AgentKit = true
 	}
 	ve.HostGet = hostGet
 	ve.AllowTemp = func(ctx context.Context, hosts []string) (func(), time.Duration, error) {
