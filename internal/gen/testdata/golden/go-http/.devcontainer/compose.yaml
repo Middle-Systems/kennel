@@ -1,4 +1,4 @@
-# kennel:generated sha256=239c54ade8c3b8cfeb94b087397b1cf569ffcaa3e28e21f597be9364eb90b4db
+# kennel:generated sha256=b8a4811c1aecf0c26258f9a75be4f499a97820b91cd17044f62912f321466ac4
 # Sandbox topology for go-http (kennel docs: architecture.md).
 #
 #   agent   --sandbox (internal, host-isolated)-->  gateway  --egress-->  internet
@@ -83,8 +83,11 @@ services:
     mem_limit: 8g
     cpus: ${KENNEL_CPUS:-4}
     read_only: false
+    # exec: Docker mounts a tmpfs noexec unless told otherwise, and toolchains build and run
+    # binaries in /tmp (`go test`, `go run`). It protects nothing: the workspace is writable and
+    # executable.
     tmpfs:
-      - /tmp:rw,nosuid,nodev,size=1g,mode=1777
+      - /tmp:rw,exec,nosuid,nodev,size=1g,mode=1777
     environment:
       ALL_PROXY: "http://gateway:3128"
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"

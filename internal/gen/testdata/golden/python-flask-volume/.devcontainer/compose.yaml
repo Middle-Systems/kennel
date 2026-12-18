@@ -1,4 +1,4 @@
-# kennel:generated sha256=c12475592e8ced3758fbb619d3c82748d9c4550b1257c6245a64ee12894e2fdb
+# kennel:generated sha256=9775115cdc98e54fdb057d9ca22ccbe6f7bedd2c498ae2ea3801464a05d421a2
 # Sandbox topology for python-flask (kennel docs: architecture.md).
 #
 #   agent   --sandbox (internal, host-isolated)-->  gateway  --egress-->  internet
@@ -100,8 +100,11 @@ services:
     mem_limit: 8g
     cpus: ${KENNEL_CPUS:-4}
     read_only: false
+    # exec: Docker mounts a tmpfs noexec unless told otherwise, and toolchains build and run
+    # binaries in /tmp (`go test`, `go run`). It protects nothing: the workspace is writable and
+    # executable.
     tmpfs:
-      - /tmp:rw,nosuid,nodev,size=1g,mode=1777
+      - /tmp:rw,exec,nosuid,nodev,size=1g,mode=1777
     environment:
       ALL_PROXY: "http://gateway:3128"
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"

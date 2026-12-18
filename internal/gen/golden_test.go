@@ -223,3 +223,30 @@ func TestEveryImageHasPythonForVerify(t *testing.T) {
 		}
 	}
 }
+
+// The agent's /tmp must allow exec: Docker mounts a tmpfs noexec by default, which made `go test`
+// and `go run` fail in every Go project. MCP servers keep Docker's default.
+func TestAgentTmpAllowsExec(t *testing.T) {
+	in, presets := inputsFor(t, "go-http", nil)
+	files, err := Committed(in, presets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Services map[string]struct {
+			Tmpfs []string `yaml:"tmpfs"`
+		} `yaml:"services"`
+	}
+	if err := yaml.Unmarshal([]byte(contentOf(t, files, ".devcontainer/compose.yaml")), &doc); err != nil {
+		t.Fatal(err)
+	}
+	tmp := doc.Services["agent"].Tmpfs
+	if len(tmp) != 1 || !strings.HasPrefix(tmp[0], "/tmp:") {
+		t.Fatalf("agent tmpfs: %v", tmp)
+	}
+	for _, opt := range []string{"exec", "nosuid", "nodev"} {
+		if !contains(strings.Split(strings.TrimPrefix(tmp[0], "/tmp:"), ","), opt) {
+			t.Errorf("agent /tmp lacks %s: %q", opt, tmp[0])
+		}
+	}
+}

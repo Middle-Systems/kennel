@@ -1,4 +1,4 @@
-# kennel:generated sha256=db32bfec361fa5b36368657b76f685b503aa5efc0f09036a87cb21a29434bca1
+# kennel:generated sha256=556964fad4d228fe12dc1a76bc2120460f5cd34d25075b5775526cf9d3160824
 # Sandbox topology for php-laravel (kennel docs: architecture.md).
 #
 #   agent   --sandbox (internal, host-isolated)-->  gateway  --egress-->  internet
@@ -96,8 +96,11 @@ services:
     mem_limit: 8g
     cpus: ${KENNEL_CPUS:-4}
     read_only: false
+    # exec: Docker mounts a tmpfs noexec unless told otherwise, and toolchains build and run
+    # binaries in /tmp (`go test`, `go run`). It protects nothing: the workspace is writable and
+    # executable.
     tmpfs:
-      - /tmp:rw,nosuid,nodev,size=1g,mode=1777
+      - /tmp:rw,exec,nosuid,nodev,size=1g,mode=1777
     environment:
       ALL_PROXY: "http://gateway:3128"
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"

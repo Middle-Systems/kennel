@@ -1,4 +1,4 @@
-# kennel:generated sha256=215e06267bf80ec4929497119f320c2763d9fa424d17e8c203477399f7e5864a
+# kennel:generated sha256=19d3d4c456b5507ada858588e9ae575e7fc7afa24d9855ecc87a4e39b298a9ff
 # Sandbox topology for ruby-rails (kennel docs: architecture.md).
 #
 #   agent   --sandbox (internal, host-isolated)-->  gateway  --egress-->  internet
@@ -95,8 +95,11 @@ services:
     mem_limit: 8g
     cpus: ${KENNEL_CPUS:-4}
     read_only: false
+    # exec: Docker mounts a tmpfs noexec unless told otherwise, and toolchains build and run
+    # binaries in /tmp (`go test`, `go run`). It protects nothing: the workspace is writable and
+    # executable.
     tmpfs:
-      - /tmp:rw,nosuid,nodev,size=1g,mode=1777
+      - /tmp:rw,exec,nosuid,nodev,size=1g,mode=1777
     environment:
       ALL_PROXY: "http://gateway:3128"
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"

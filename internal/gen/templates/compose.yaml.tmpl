@@ -159,8 +159,11 @@ services:
     runtime: {{.Cfg.Hardening.Runtime | q}}
 {{- end}}
     read_only: {{.Cfg.Hardening.ReadonlyRootfs}}
+    # exec: Docker mounts a tmpfs noexec unless told otherwise, and toolchains build and run
+    # binaries in /tmp (`go test`, `go run`). It protects nothing: the workspace is writable and
+    # executable.
     tmpfs:
-      - /tmp:rw,nosuid,nodev,size=1g,mode=1777
+      - /tmp:rw,exec,nosuid,nodev,size=1g,mode=1777
     environment:
 {{- range .Env}}
       {{.Key}}: {{.Value | q}}

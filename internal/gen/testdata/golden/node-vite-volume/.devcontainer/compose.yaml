@@ -1,4 +1,4 @@
-# kennel:generated sha256=ac381e455bf1d993cdb00d1d75a4507b21b16f5662fc6943e061c7de3eecb5fe
+# kennel:generated sha256=79730773b4cd7b3ebf4370bd7b830c6772aff122811c872049bc72dc838b2647
 # Sandbox topology for node-vite (kennel docs: architecture.md).
 #
 #   agent   --sandbox (internal, host-isolated)-->  gateway  --egress-->  internet
@@ -97,8 +97,11 @@ services:
     mem_limit: 8g
     cpus: ${KENNEL_CPUS:-4}
     read_only: false
+    # exec: Docker mounts a tmpfs noexec unless told otherwise, and toolchains build and run
+    # binaries in /tmp (`go test`, `go run`). It protects nothing: the workspace is writable and
+    # executable.
     tmpfs:
-      - /tmp:rw,nosuid,nodev,size=1g,mode=1777
+      - /tmp:rw,exec,nosuid,nodev,size=1g,mode=1777
     environment:
       ALL_PROXY: "http://gateway:3128"
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
