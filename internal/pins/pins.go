@@ -57,7 +57,7 @@ const (
 	GoVersion     = "1.27.5"
 	NodeVersion   = "26.15.1"
 	RustVersion   = "1.100.1"
-	DotnetVersion = "9.0.318"
+	DotnetVersion = "10.0.405"
 )
 
 // Image names. Each value is "repository:tag@sha256:digest": the tag documents intent, the digest
@@ -73,8 +73,10 @@ const (
 	Golang = "golang:trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c"
 	// Rust supplies the Rust toolchain (1.100.1 at pin time).
 	Rust = "rust:slim-trixie@sha256:996ea1f6b13cbc7c6af06cca5e109a178aadc9717bfcd58ca64240f9bbc15e7c"
-	// Dotnet supplies the .NET SDK (9.0.318 at pin time).
-	Dotnet = "mcr.microsoft.com/dotnet/sdk:9.0-bookworm-slim@sha256:01fabc4758d1d74e39eda700c8463dae6241a61481f973683692ddcb59a5eeb7"
+	// Dotnet supplies the .NET SDK (10.0.405 at pin time). Only its portable SDK tree is copied into
+	// the agent image, so it comes from Ubuntu: Microsoft publishes no trixie image for .NET 10, and
+	// scripts/update-pins.sh proves the copy builds and runs an app on the Debian base.
+	Dotnet = "mcr.microsoft.com/dotnet/sdk:10.0-noble@sha256:75e4e163eab3277548a21815b44d3ac4aef3ecfd86150ab7543ba9074555dc2e"
 )
 
 // All lists every pinned image, for validation and for the update script.

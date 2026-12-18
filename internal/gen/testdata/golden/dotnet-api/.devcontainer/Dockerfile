@@ -1,4 +1,4 @@
-# kennel:generated sha256=592b1e17fb580d3be41a2505ebaa690083e48c3241db041cb5bdd3acba1dfb9a
+# kennel:generated sha256=eea9230fb84027aa7332427b65bcb35b7d8d78cd72742d36ee1b94eec7c5a703
 # Agent image for dotnet-api.
 # Built on the HOST network (not sandboxed). At run time the container is attached only to the
 # internal `sandbox` network, so it reaches the internet only through the gateway.
@@ -10,7 +10,7 @@ ARG GID=1000
 
 FROM node:lts-trixie-slim@sha256:733cc443cf6497f7bbaa3e522c0367f36a806b53713eae68cbc28bfbc5e8849b AS tool-node
 
-FROM mcr.microsoft.com/dotnet/sdk:9.0-bookworm-slim@sha256:01fabc4758d1d74e39eda700c8463dae6241a61481f973683692ddcb59a5eeb7 AS tool-dotnet
+FROM mcr.microsoft.com/dotnet/sdk:10.0-noble@sha256:75e4e163eab3277548a21815b44d3ac4aef3ecfd86150ab7543ba9074555dc2e AS tool-dotnet
 
 FROM tool-node AS agent-claude
 WORKDIR /opt/claude
