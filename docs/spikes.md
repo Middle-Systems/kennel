@@ -25,6 +25,7 @@ Rancher Desktop** — those columns are explicitly *pending*.
 | S14 | done (Windows/Docker Desktop, Claude Code 2.1.286) | **GO** | `spikes/s14_mcp_lockdown.sh`: Claude Code's managed MCP allowlist, from the real agent image, drops an undeclared stdio server and keeps a declared http one (ADR 0015 item 3). |
 | S15 | done (Windows/Docker Desktop, Chromium 160, @playwright/mcp 0.0.87) | **GO** | `spikes/s15_browser.sh`: the browser capability (ADR 0015 item 4): WebGL without a GPU, Host through the relay, the browser container reaching only the forwarder (not the agent, the internet, or a host-local service), hardened Playwright MCP by service name, `--allowed-origins`. |
 | S16 | done (in the sandbox); render not tested | **hole, fixed** | `spikes/s16_statusline_spoof.sh`: an agent-planted `statusLine` printed before kennel's health mark and its control bytes reached the terminal, so the mark could be faked or hidden; fixed in `kennel-status` (ADR 0017), 10/10 after. |
+| S17 | done (in the sandbox, Claude Code 2.1.286) | **holes, fixed** | `spikes/s17_silence_kennel.sh`: from its own, persistent home the agent could switch kennel's layer off for later sessions: a `claude` in `~/go/bin` ahead of the wrapper on PATH, `disableAllHooks` or `enabledPlugins` in `~/.claude/settings.json` (ADR 0017). |
 
 ## S1 — internal network isolation (`spikes/s1_internal_network.sh`, `s1b_host_reachability.sh`)
 
@@ -127,6 +128,19 @@ Added during M2. Linux/Docker only; Docker Desktop's file sharing may differ (S5
   the agent cannot write into it either (the tmpfs is root-owned `0755`). Nothing reaches the host.
 
 ## Pending spikes
+
+- **S17 (ADR 0017), in the sandbox (Windows / Docker Desktop, WSL2, Claude Code 2.1.286),
+  2026-12-18, 1/4 with `--live`.** `/home/dev` is its own volume, so the agent's plants survive
+  restarts and rebuilds. PATH listed `/home/dev/go/bin` (absent, creatable by the agent) before
+  `/usr/local/bin`, where the wrapper is, and `kennel run` started `agent.command` (`claude`) by
+  name. Signal for the hooks: the per-session file kennel's SessionStart hook writes; control: it
+  is written with no plant. `"disableAllHooks": true` in `~/.claude/settings.json` stopped it;
+  `"enabledPlugins": {"kennel@inline": false}` stopped it (`claude plugin list` names a
+  `--plugin-dir` plugin `<name>@inline`). Fix, tested by hand before building: `--settings` outranks
+  the user's file, so kennel's settings carrying `"disableAllHooks": false` and
+  `"enabledPlugins": {"kennel@inline": true}` keep the hook running against either plant. Built:
+  those two keys; the agent's bin directories after the image's on PATH; `kennel run` starts the
+  wrapper by its path. Re-run after a rebuild to see 4/4.
 
 - **S16 (ADR 0017), in the sandbox (Windows / Docker Desktop, WSL2), 2026-12-18, 2/10.** The
   installed `kennel-status`, a throwaway HOME and a `status.json` with two relaxations. Control:

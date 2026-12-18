@@ -1,4 +1,4 @@
-# kennel:generated sha256=9757117725e23810078b3549d87f5a49bc4cc1d9a24d5ad83599915476574afd
+# kennel:generated sha256=17672df9937aa758cf0e23a5af21952cda2e0d11074fb655fd1717bb194dddb6
 # Agent image for empty.
 # Built on the HOST network (not sandboxed). At run time the container is attached only to the
 # internal `sandbox` network, so it reaches the internet only through the gateway.
@@ -278,7 +278,9 @@ exec "$real" --settings "$kit/settings.json" --plugin-dir "$kit/plugin" "$@"
 KENNEL_EOF_CLAUDE
 COPY --chmod=0644 <<"KENNEL_EOF_SETTINGS" /etc/kennel/claude/settings.json
 {
-  "statusLine": {"type": "command", "command": "kennel-status --statusline", "padding": 0}
+  "statusLine": {"type": "command", "command": "kennel-status --statusline", "padding": 0},
+  "disableAllHooks": false,
+  "enabledPlugins": {"kennel@inline": true}
 }
 KENNEL_EOF_SETTINGS
 COPY --chmod=0644 <<"KENNEL_EOF_PLUGIN" /etc/kennel/claude/plugin/.claude-plugin/plugin.json

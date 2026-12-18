@@ -1,3 +1,5 @@
 {
-  "statusLine": {"type": "command", "command": "kennel-status --statusline", "padding": 0}
+  "statusLine": {"type": "command", "command": "kennel-status --statusline", "padding": 0},
+  "disableAllHooks": false,
+  "enabledPlugins": {"kennel@inline": true}
 }

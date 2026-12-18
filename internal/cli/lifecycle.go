@@ -14,6 +14,7 @@ import (
 	"github.com/middle-systems/kennel/internal/compose"
 	"github.com/middle-systems/kennel/internal/config"
 	"github.com/middle-systems/kennel/internal/engine"
+	"github.com/middle-systems/kennel/internal/gen"
 	"github.com/middle-systems/kennel/internal/prepare"
 	"github.com/middle-systems/kennel/internal/sandbox"
 )
@@ -346,7 +347,13 @@ func waitText(d time.Duration) string {
 
 // agentArgv is agent.command plus the user's extra arguments. kennel's MCP servers, status line
 // and session context are added by the `claude` wrapper in the agent image (decisions/0013), so they
-// apply however Claude Code is started, not only through `kennel run`.
+// apply however Claude Code is started, not only through `kennel run`. With the claude preset a bare
+// `claude` becomes the wrapper's path, so nothing the agent puts on PATH can stand in for it
+// (decisions/0017, spike S17).
 func agentArgv(c *config.Config, extra []string) []string {
-	return append(append([]string{}, c.Agent.Command...), extra...)
+	argv := append(append([]string{}, c.Agent.Command...), extra...)
+	if c.Agent.Preset == "claude" && len(argv) > 0 && argv[0] == "claude" {
+		argv[0] = gen.ClaudeWrapper
+	}
+	return argv
 }

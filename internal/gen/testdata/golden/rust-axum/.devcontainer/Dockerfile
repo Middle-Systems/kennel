@@ -1,4 +1,4 @@
-# kennel:generated sha256=bf5879f622c993419ea3a710a070adaf6a17b79a4be4044825f7b498037aeee9
+# kennel:generated sha256=0fe12d1adcf17e2308dc1d5de5944811bf5eee6bac82cae7a00a35d91a71c800
 # Agent image for rust-axum.
 # Built on the HOST network (not sandboxed). At run time the container is attached only to the
 # internal `sandbox` network, so it reaches the internet only through the gateway.
@@ -48,7 +48,7 @@ COPY --from=tool-rust /usr/local/rustup /usr/local/rustup
 COPY --from=tool-rust /usr/local/cargo/bin /usr/local/cargo/bin
 ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/home/dev/.cargo \
-    PATH=/usr/local/cargo/bin:/home/dev/.cargo/bin:${PATH}
+    PATH=/usr/local/cargo/bin:${PATH}:/home/dev/.cargo/bin
 COPY --from=agent-claude /opt/claude /opt/claude
 
 # kennel's files (decisions/0013), root-owned: `kennel-status` (notices, the status line, the session
@@ -288,7 +288,9 @@ exec "$real" --settings "$kit/settings.json" --plugin-dir "$kit/plugin" "$@"
 KENNEL_EOF_CLAUDE
 COPY --chmod=0644 <<"KENNEL_EOF_SETTINGS" /etc/kennel/claude/settings.json
 {
-  "statusLine": {"type": "command", "command": "kennel-status --statusline", "padding": 0}
+  "statusLine": {"type": "command", "command": "kennel-status --statusline", "padding": 0},
+  "disableAllHooks": false,
+  "enabledPlugins": {"kennel@inline": true}
 }
 KENNEL_EOF_SETTINGS
 COPY --chmod=0644 <<"KENNEL_EOF_PLUGIN" /etc/kennel/claude/plugin/.claude-plugin/plugin.json

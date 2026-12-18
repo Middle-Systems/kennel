@@ -98,7 +98,7 @@ func TestRunStartsTheSandboxThenExecsThroughTheEntrypointAndPropagatesTheExitCod
 	if up < 0 || ex < 0 || up > ex {
 		t.Fatalf("up must come before exec:\n%s", strings.Join(lines, "\n"))
 	}
-	if !strings.Contains(lines[ex], "exec -T agent /usr/local/bin/kennel-entrypoint claude --model sonnet") {
+	if !strings.Contains(lines[ex], "exec -T agent /usr/local/bin/kennel-entrypoint /usr/local/bin/claude --model sonnet") {
 		t.Errorf("the agent must be started through the entrypoint with the user's arguments: %s", lines[ex])
 	}
 }

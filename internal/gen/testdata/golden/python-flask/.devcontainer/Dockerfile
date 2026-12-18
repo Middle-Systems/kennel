@@ -1,4 +1,4 @@
-# kennel:generated sha256=be6e3c17a7335b8441ee44fb89bec62e99dc3caee4b598ade41923ce64ec461f
+# kennel:generated sha256=bfb81d88557d4e1a62d4cd26ced422525e8fa1ab6ca5d7479fbc1f980af6dd4b
 # Agent image for python-flask.
 # Built on the HOST network (not sandboxed). At run time the container is attached only to the
 # internal `sandbox` network, so it reaches the internet only through the gateway.
@@ -282,7 +282,9 @@ exec "$real" --settings "$kit/settings.json" --plugin-dir "$kit/plugin" "$@"
 KENNEL_EOF_CLAUDE
 COPY --chmod=0644 <<"KENNEL_EOF_SETTINGS" /etc/kennel/claude/settings.json
 {
-  "statusLine": {"type": "command", "command": "kennel-status --statusline", "padding": 0}
+  "statusLine": {"type": "command", "command": "kennel-status --statusline", "padding": 0},
+  "disableAllHooks": false,
+  "enabledPlugins": {"kennel@inline": true}
 }
 KENNEL_EOF_SETTINGS
 COPY --chmod=0644 <<"KENNEL_EOF_PLUGIN" /etc/kennel/claude/plugin/.claude-plugin/plugin.json

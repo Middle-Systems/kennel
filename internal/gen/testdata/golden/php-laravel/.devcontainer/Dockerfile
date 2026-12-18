@@ -1,4 +1,4 @@
-# kennel:generated sha256=27721836a346dde9b3a4c1abe4978556516f04bcfcb5458e3464e70321559339
+# kennel:generated sha256=e952d5adca86456c367640007e6fdd93c5202799f742842e5502c2507fe1791c
 # Agent image for php-laravel.
 # Built on the HOST network (not sandboxed). At run time the container is attached only to the
 # internal `sandbox` network, so it reaches the internet only through the gateway.
@@ -284,7 +284,9 @@ exec "$real" --settings "$kit/settings.json" --plugin-dir "$kit/plugin" "$@"
 KENNEL_EOF_CLAUDE
 COPY --chmod=0644 <<"KENNEL_EOF_SETTINGS" /etc/kennel/claude/settings.json
 {
-  "statusLine": {"type": "command", "command": "kennel-status --statusline", "padding": 0}
+  "statusLine": {"type": "command", "command": "kennel-status --statusline", "padding": 0},
+  "disableAllHooks": false,
+  "enabledPlugins": {"kennel@inline": true}
 }
 KENNEL_EOF_SETTINGS
 COPY --chmod=0644 <<"KENNEL_EOF_PLUGIN" /etc/kennel/claude/plugin/.claude-plugin/plugin.json

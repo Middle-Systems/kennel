@@ -335,7 +335,7 @@ Also benchmark: proxy overhead (p50/p99 CONNECT setup latency) and throughput; f
 - Optional stronger runtimes (gVisor `runsc`, Kata); microVM backends.
 - Opt-in, local-only TLS inspection (high risk; needs its own threat model).
 - Podman rootless as a fully supported target.
-- A kennel host: sandboxes on a dedicated, single-tenant remote engine over an `ssh://` Docker context, so a kernel escape lands off the person's machine and gVisor is usable (ADR 0018, proposed; spike S17 first). Kubernetes as a host to investigate after that.
+- A kennel host: sandboxes on a dedicated, single-tenant remote engine over an `ssh://` Docker context, so a kernel escape lands off the person's machine and gVisor is usable (ADR 0018, proposed; spike S18 first). Kubernetes as a host to investigate after that.
 
 ## 13. Assumptions to verify in spikes (do these first)
 

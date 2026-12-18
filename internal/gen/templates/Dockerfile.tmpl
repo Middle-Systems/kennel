@@ -58,15 +58,18 @@ RUN rm -f /usr/local/bin/yarn /usr/local/bin/yarnpkg && corepack enable
 {{- end}}
 {{- if .Go}}
 COPY --from=tool-go /usr/local/go /usr/local/go
+# The agent's own bin directories (here and for Rust) come last: they are writable and persist in
+# its home volume, so a program it puts there must never shadow one of the image's, such as the
+# `claude` wrapper (decisions/0017, spike S17).
 ENV GOPATH=/home/dev/go \
-    PATH=/usr/local/go/bin:/home/dev/go/bin:${PATH}
+    PATH=/usr/local/go/bin:${PATH}:/home/dev/go/bin
 {{- end}}
 {{- if .Rust}}
 COPY --from=tool-rust /usr/local/rustup /usr/local/rustup
 COPY --from=tool-rust /usr/local/cargo/bin /usr/local/cargo/bin
 ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/home/dev/.cargo \
-    PATH=/usr/local/cargo/bin:/home/dev/.cargo/bin:${PATH}
+    PATH=/usr/local/cargo/bin:${PATH}:/home/dev/.cargo/bin
 {{- end}}
 {{- if .Dotnet}}
 COPY --from=tool-dotnet /usr/share/dotnet /usr/share/dotnet

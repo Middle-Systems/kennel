@@ -121,6 +121,12 @@ reach and secrets: pin it by digest (required) and review it like a dependency.
   updated (`wsl --update` on Windows). `hardening.runtime: runsc` (gVisor) is passed through but not
   claimed: Docker Desktop does not register custom runtimes (spike S13), and Linux Docker Engine is
   untested (ADR 0014, step 2).
+- **The agent shaping its own later sessions.** Its home directory is a volume that survives
+  restarts and rebuilds, and it is the person's configuration too: instructions in
+  `~/.claude/CLAUDE.md`, hooks of its own, or an alias in `~/.bashrc` (used by `kennel shell`)
+  carry a prompt injection into every later session. kennel keeps its own layer on regardless (the
+  wrapper is first on PATH and started by path; its settings re-enable its hooks and plugin: spike
+  S17), but cannot tell a plant from the person's own setup (ADR 0017).
 - **A malicious or compromised host**, and anything the user deliberately mounts or allows.
 
 ## Known gaps

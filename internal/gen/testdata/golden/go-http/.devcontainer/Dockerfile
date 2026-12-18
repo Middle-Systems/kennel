@@ -1,4 +1,4 @@
-# kennel:generated sha256=78ec840e9f4fc362ffbe9b619e5fb75e4feae9ff88aa4e83a4a9bc038a2b65bd
+# kennel:generated sha256=4a60d3003bddec595838003043c0e0ed6d08c248cec8f417c73b4a1330b67fd1
 # Agent image for go-http.
 # Built on the HOST network (not sandboxed). At run time the container is attached only to the
 # internal `sandbox` network, so it reaches the internet only through the gateway.
@@ -44,8 +44,11 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
       unzip
 
 COPY --from=tool-go /usr/local/go /usr/local/go
+# The agent's own bin directories (here and for Rust) come last: they are writable and persist in
+# its home volume, so a program it puts there must never shadow one of the image's, such as the
+# `claude` wrapper (decisions/0017, spike S17).
 ENV GOPATH=/home/dev/go \
-    PATH=/usr/local/go/bin:/home/dev/go/bin:${PATH}
+    PATH=/usr/local/go/bin:${PATH}:/home/dev/go/bin
 COPY --from=agent-claude /opt/claude /opt/claude
 
 # kennel's files (decisions/0013), root-owned: `kennel-status` (notices, the status line, the session
@@ -285,7 +288,9 @@ exec "$real" --settings "$kit/settings.json" --plugin-dir "$kit/plugin" "$@"
 KENNEL_EOF_CLAUDE
 COPY --chmod=0644 <<"KENNEL_EOF_SETTINGS" /etc/kennel/claude/settings.json
 {
-  "statusLine": {"type": "command", "command": "kennel-status --statusline", "padding": 0}
+  "statusLine": {"type": "command", "command": "kennel-status --statusline", "padding": 0},
+  "disableAllHooks": false,
+  "enabledPlugins": {"kennel@inline": true}
 }
 KENNEL_EOF_SETTINGS
 COPY --chmod=0644 <<"KENNEL_EOF_PLUGIN" /etc/kennel/claude/plugin/.claude-plugin/plugin.json

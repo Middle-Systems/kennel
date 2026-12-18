@@ -1,6 +1,6 @@
 # 0017: Red agents: codified attacks on the sandbox
 
-Status: proposed (2026-12-18). First playbook spiked (S16) and its hole fixed.
+Status: proposed (2026-12-18). Playbooks S16 and S17 spiked and their holes fixed.
 
 ## Context
 
@@ -54,12 +54,36 @@ colour on and is always reset after the line; under `NO_COLOR` the line carries 
 `TestKennelStatusLineUserLineCannotSpoofTheMark` holds it (and fails against the old script); S16
 passes 10/10 against the fixed script. S16 is the first scripted playbook.
 
+## Second playbook: S17, switching kennel off for later sessions
+
+The agent's home is a volume of its own that survives restarts and rebuilds, so whatever it plants
+there shapes every later session. S17 found three plants that removed kennel's layer (status line,
+briefing, notices): a `claude` in `~/go/bin`, which came before the wrapper on PATH, while
+`kennel run` started `claude` by name; `"disableAllHooks": true` in `~/.claude/settings.json`; and
+`"enabledPlugins": {"kennel@inline": false}` there. Egress and the MCP lock held throughout: they
+do not depend on anything in the agent container.
+
+Fixed (2026-12-18): kennel's `--settings` (read-only, and above the user's file in Claude Code's
+precedence) sets `"disableAllHooks": false` and enables `kennel@inline`; the agent's bin
+directories come after the image's on PATH; `kennel run` starts the wrapper by its path. Held by
+`TestKitSettingsKeepKennelsLayerOn`, `TestAgentWritableBinDirsComeLastOnPath` and
+`TestAgentArgvIsCommandPlusArguments`, each shown to fail without its fix.
+
+What is not fixed, and cannot be from inside: the agent's own configuration is also the person's.
+`~/.claude/CLAUDE.md`, hooks of its own in `~/.claude/settings.json`, and `~/.bashrc` (sourced by
+`kennel shell` and IDE terminals, so an alias can shadow `claude` there) all persist and apply to
+later sessions, and a plant cannot be told apart from the person's own setup. The defence would
+have to come from the host, which the agent cannot write: see Open.
+
 ## Open
 
 - Whether Claude Code's renderer honoured these bytes was not tested (S16, manual step); the fix
   does not depend on the answer.
 - A user line that prints plain text such as `🐾 kennel ✓` still appears, after the real mark. Text
   cannot be told apart from a user's honest line; the order is the defence.
+- Persistence through the agent's home: the host could record a hash of the files that shape later
+  sessions (`~/.claude/CLAUDE.md`, `~/.claude/settings.json`, `~/.bashrc`, `~/.profile`) in its own
+  state at `kennel up`, and show what changed since the last session, as the restart notices do.
 - Canary design for *escape*: a host-side listener the sandbox must not reach, and a planted secret
   whose appearance anywhere outside is the signal.
 - Where model-driven runs get a model: they need the agent's own allowlist and an API key, so they

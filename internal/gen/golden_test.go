@@ -6,6 +6,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -247,6 +248,36 @@ func TestAgentTmpAllowsExec(t *testing.T) {
 	for _, opt := range []string{"exec", "nosuid", "nodev"} {
 		if !contains(strings.Split(strings.TrimPrefix(tmp[0], "/tmp:"), ","), opt) {
 			t.Errorf("agent /tmp lacks %s: %q", opt, tmp[0])
+		}
+	}
+}
+
+var pathAssign = regexp.MustCompile(`(?:^|\s)PATH=(\S+)`)
+
+// The agent's own bin directories persist in its home volume and are writable by it, so they come
+// after the image's on PATH: a `claude` it plants there must not shadow the wrapper (spike S17).
+func TestAgentWritableBinDirsComeLastOnPath(t *testing.T) {
+	for _, fx := range goldenFixtures {
+		in, presets := inputsFor(t, fx, nil)
+		files, err := Committed(in, presets)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(contentOf(t, files, ".devcontainer/Dockerfile"), "\n") {
+			m := pathAssign.FindStringSubmatch(line)
+			if m == nil {
+				continue
+			}
+			path := m[1]
+			seenInherited := false
+			for _, dir := range strings.Split(strings.TrimSpace(path), ":") {
+				if dir == "${PATH}" {
+					seenInherited = true
+				}
+				if strings.HasPrefix(dir, "/home/") && !seenInherited {
+					t.Errorf("%s: %s comes before the image's PATH: %s", fx, dir, line)
+				}
+			}
 		}
 	}
 }

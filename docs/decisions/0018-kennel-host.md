@@ -48,7 +48,7 @@ question (below).
 - **Connection**: a Docker context over `ssh://`. kennel's work: state sync, explicit secret
   transfer, preview tunnels.
 
-## Spike before building (S17)
+## Spike before building (S18)
 
 List every place kennel assumes the engine shares the person's filesystem or network: bind mounts
 in the generated compose and overrides, state and policy directories, secrets and MCP secret

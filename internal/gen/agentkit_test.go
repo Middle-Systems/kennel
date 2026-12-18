@@ -293,3 +293,45 @@ func TestClaudeWrapper(t *testing.T) {
 		}
 	}
 }
+
+// The agent can write its own settings (~/.claude/settings.json). One line there switched off every
+// hook, kennel's SessionStart briefing included, or kennel's plugin; kennel's --settings outranks the
+// user's file, so it asserts both back (spike S17, decisions/0017).
+func TestKitSettingsKeepKennelsLayerOn(t *testing.T) {
+	kit, err := agentKit(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		DisableAllHooks *bool           `json:"disableAllHooks"`
+		EnabledPlugins  map[string]bool `json:"enabledPlugins"`
+		StatusLine      struct {
+			Command string `json:"command"`
+		} `json:"statusLine"`
+	}
+	var plugin struct {
+		Name string `json:"name"`
+	}
+	for _, k := range kit {
+		switch filepath.Base(k.Path) {
+		case "settings.json":
+			if err := json.Unmarshal([]byte(k.Content), &settings); err != nil {
+				t.Fatal(err)
+			}
+		case "plugin.json":
+			if err := json.Unmarshal([]byte(k.Content), &plugin); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if settings.DisableAllHooks == nil || *settings.DisableAllHooks {
+		t.Error("settings must set disableAllHooks: false")
+	}
+	// A --plugin-dir plugin is "<name>@inline" (Claude Code 2.1.286, `claude plugin list`).
+	if id := plugin.Name + "@inline"; !settings.EnabledPlugins[id] {
+		t.Errorf("settings must enable %s: %v", id, settings.EnabledPlugins)
+	}
+	if settings.StatusLine.Command != "kennel-status --statusline" {
+		t.Errorf("status line: %q", settings.StatusLine.Command)
+	}
+}
