@@ -1,4 +1,4 @@
-# kennel:generated sha256=8959e1b9373719023c36f38e672ab917cbe6f394d464a3d0e76c9d405c17e5e1
+# kennel:generated sha256=e2b193554cc60896de393d260cc2822bc299c2156dec21c6617cc4f5c8f2acd8
 # Agent image for dotnet-api.
 # Built on the HOST network (not sandboxed). At run time the container is attached only to the
 # internal `sandbox` network, so it reaches the internet only through the gateway.
@@ -8,7 +8,7 @@
 ARG UID=1000
 ARG GID=1000
 
-FROM node:lts-trixie-slim@sha256:733cc443cf6497f7bbaa3e522c0367f36a806b53713eae68cbc28bfbc5e8849b AS tool-node
+FROM node:lts-bookworm-slim@sha256:0e0ff40c39bc087845bfb27465a0df4ea419520094bc35842ff83dd8cbe6f9b6 AS tool-node
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0-noble@sha256:75e4e163eab3277548a21815b44d3ac4aef3ecfd86150ab7543ba9074555dc2e AS tool-dotnet
 

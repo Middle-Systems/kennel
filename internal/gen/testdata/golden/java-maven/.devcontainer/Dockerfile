@@ -1,4 +1,4 @@
-# kennel:generated sha256=858d87006e8ed3af83ed336eed9173ae5aa358a186b76f90832252f5136ad677
+# kennel:generated sha256=5c4c1c343ffac286d8b2061454b241d9476f745a1f3730e512d60258fc568a4b
 # Agent image for java-maven.
 # Built on the HOST network (not sandboxed). At run time the container is attached only to the
 # internal `sandbox` network, so it reaches the internet only through the gateway.
@@ -8,7 +8,7 @@
 ARG UID=1000
 ARG GID=1000
 
-FROM node:lts-trixie-slim@sha256:733cc443cf6497f7bbaa3e522c0367f36a806b53713eae68cbc28bfbc5e8849b AS tool-node
+FROM node:lts-bookworm-slim@sha256:0e0ff40c39bc087845bfb27465a0df4ea419520094bc35842ff83dd8cbe6f9b6 AS tool-node
 
 FROM tool-node AS agent-claude
 WORKDIR /opt/claude

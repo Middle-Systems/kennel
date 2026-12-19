@@ -1,4 +1,4 @@
-# kennel:generated sha256=06d453efa2c3848699392281462794d6e69b6cc0248e88dd0ae0a45e061a1326
+# kennel:generated sha256=f40b3e19bb06ec055acb07f2d8dd4938281f0e480cc663f05a8c6f7ff0f96acc
 # Agent image for polyglot.
 # Built on the HOST network (not sandboxed). At run time the container is attached only to the
 # internal `sandbox` network, so it reaches the internet only through the gateway.
@@ -8,7 +8,7 @@
 ARG UID=1000
 ARG GID=1000
 
-FROM node:lts-trixie-slim@sha256:733cc443cf6497f7bbaa3e522c0367f36a806b53713eae68cbc28bfbc5e8849b AS tool-node
+FROM node:lts-bookworm-slim@sha256:0e0ff40c39bc087845bfb27465a0df4ea419520094bc35842ff83dd8cbe6f9b6 AS tool-node
 
 FROM golang:trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c AS tool-go
 

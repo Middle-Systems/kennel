@@ -1,4 +1,4 @@
-# kennel:generated sha256=0fe12d1adcf17e2308dc1d5de5944811bf5eee6bac82cae7a00a35d91a71c800
+# kennel:generated sha256=54a567827bc076ca4aa3645700d064a388c7f39d5d4c9835dbb3a197d4be7c85
 # Agent image for rust-axum.
 # Built on the HOST network (not sandboxed). At run time the container is attached only to the
 # internal `sandbox` network, so it reaches the internet only through the gateway.
@@ -8,7 +8,7 @@
 ARG UID=1000
 ARG GID=1000
 
-FROM node:lts-trixie-slim@sha256:733cc443cf6497f7bbaa3e522c0367f36a806b53713eae68cbc28bfbc5e8849b AS tool-node
+FROM node:lts-bookworm-slim@sha256:0e0ff40c39bc087845bfb27465a0df4ea419520094bc35842ff83dd8cbe6f9b6 AS tool-node
 
 FROM rust:slim-trixie@sha256:996ea1f6b13cbc7c6af06cca5e109a178aadc9717bfcd58ca64240f9bbc15e7c AS tool-rust
 

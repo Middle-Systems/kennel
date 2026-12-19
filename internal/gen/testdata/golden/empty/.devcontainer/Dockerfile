@@ -1,4 +1,4 @@
-# kennel:generated sha256=17672df9937aa758cf0e23a5af21952cda2e0d11074fb655fd1717bb194dddb6
+# kennel:generated sha256=1fdf5894042ae5e11875e411f16d58ef26731c0adf47ebfb010022b980804639
 # Agent image for empty.
 # Built on the HOST network (not sandboxed). At run time the container is attached only to the
 # internal `sandbox` network, so it reaches the internet only through the gateway.
@@ -8,7 +8,7 @@
 ARG UID=1000
 ARG GID=1000
 
-FROM node:lts-trixie-slim@sha256:733cc443cf6497f7bbaa3e522c0367f36a806b53713eae68cbc28bfbc5e8849b AS tool-node
+FROM node:lts-bookworm-slim@sha256:0e0ff40c39bc087845bfb27465a0df4ea419520094bc35842ff83dd8cbe6f9b6 AS tool-node
 
 FROM tool-node AS agent-claude
 WORKDIR /opt/claude

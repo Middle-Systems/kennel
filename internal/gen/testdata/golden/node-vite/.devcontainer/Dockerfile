@@ -1,4 +1,4 @@
-# kennel:generated sha256=dd52d3ef8ce464592833c80425691c9ae4df641e656b787212f3b8440b207224
+# kennel:generated sha256=5fa8b9a8459f1b97f7626d5f3d305fb5d4182e2a1be2890ed300aacfcac64153
 # Agent image for node-vite.
 # Built on the HOST network (not sandboxed). At run time the container is attached only to the
 # internal `sandbox` network, so it reaches the internet only through the gateway.
@@ -8,7 +8,7 @@
 ARG UID=1000
 ARG GID=1000
 
-FROM node:lts-trixie-slim@sha256:733cc443cf6497f7bbaa3e522c0367f36a806b53713eae68cbc28bfbc5e8849b AS tool-node
+FROM node:lts-bookworm-slim@sha256:0e0ff40c39bc087845bfb27465a0df4ea419520094bc35842ff83dd8cbe6f9b6 AS tool-node
 
 FROM tool-node AS agent-claude
 WORKDIR /opt/claude

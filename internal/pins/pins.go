@@ -55,7 +55,7 @@ func BrowserLock() (pkgJSON, lockJSON []byte) {
 // newer (the generated image sets GOTOOLCHAIN=local, so it never downloads a toolchain itself).
 const (
 	GoVersion     = "1.27.5"
-	NodeVersion   = "26.15.1"
+	NodeVersion   = "24.21.0"
 	RustVersion   = "1.100.1"
 	DotnetVersion = "10.0.405"
 )
@@ -67,8 +67,11 @@ const (
 const (
 	// Debian is the base of the agent image.
 	Debian = "debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0"
-	// Node supplies Node.js (26.x LTS at pin time) both for node projects and to install the agent.
-	Node = "node:lts-trixie-slim@sha256:733cc443cf6497f7bbaa3e522c0367f36a806b53713eae68cbc28bfbc5e8849b"
+	// Node supplies Node.js 24 LTS both for node projects and to install the agent. Pinned by major
+	// version, never `lts`: a refresh must not move projects to a new Node major (25 dropped corepack,
+	// which provides pnpm and yarn here). Only its portable /usr/local is copied, so the image's own
+	// Debian release does not matter; this is the 24.21.0 pin that built every project before trixie.
+	Node = "node:lts-bookworm-slim@sha256:0e0ff40c39bc087845bfb27465a0df4ea419520094bc35842ff83dd8cbe6f9b6"
 	// Golang supplies the Go toolchain (1.27.5 at pin time).
 	Golang = "golang:trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c"
 	// Rust supplies the Rust toolchain (1.100.1 at pin time).

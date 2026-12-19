@@ -1,4 +1,4 @@
-# kennel:generated sha256=bfb81d88557d4e1a62d4cd26ced422525e8fa1ab6ca5d7479fbc1f980af6dd4b
+# kennel:generated sha256=b13193e1645278b10b5cd52ee629743c3290d7cbe6a112aa9eeec2ee79829a01
 # Agent image for python-flask.
 # Built on the HOST network (not sandboxed). At run time the container is attached only to the
 # internal `sandbox` network, so it reaches the internet only through the gateway.
@@ -8,7 +8,7 @@
 ARG UID=1000
 ARG GID=1000
 
-FROM node:lts-trixie-slim@sha256:733cc443cf6497f7bbaa3e522c0367f36a806b53713eae68cbc28bfbc5e8849b AS tool-node
+FROM node:lts-bookworm-slim@sha256:0e0ff40c39bc087845bfb27465a0df4ea419520094bc35842ff83dd8cbe6f9b6 AS tool-node
 
 FROM tool-node AS agent-claude
 WORKDIR /opt/claude
