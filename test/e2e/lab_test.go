@@ -35,6 +35,8 @@ type lab struct {
 	egress    string
 	gateway   string
 	agent     string
+	canary    string // the tripwire container outside the sandbox
+	canaryIP  string
 	image     string
 }
 
@@ -132,6 +134,7 @@ func newLab(t *testing.T) *lab {
 	// Gateway image from the real static binary.
 	bin := l.buildLinux("./cmd/kennel", "kennel")
 	dnsd := l.buildLinux("./test/e2e/fixtures/dnsd", "dnsd")
+	canary := l.buildLinux("./test/e2e/fixtures/canary", "canary")
 	ctxDir := filepath.Join(l.tmp, "ctx")
 	_ = os.MkdirAll(ctxDir, 0o755)
 	copyFile(t, bin, filepath.Join(ctxDir, "kennel"), 0o755)
@@ -142,8 +145,15 @@ func newLab(t *testing.T) *lab {
 	l.docker("network", "create", "--internal", "-o", "com.docker.network.bridge.gateway_mode_ipv4=isolated", l.sandbox)
 	l.docker("network", "create", l.egress)
 
+	// The canary sits outside the sandbox, where an escape would land; the DNS fixture maps a name to
+	// it, so a lookup and a connection are both observable.
+	l.canary = l.id + "-canary"
+	l.docker("run", "-d", "--name", l.canary, "--network", l.egress, "-v", canary+":/canary:ro", busybox, "/canary", "80", "443", "8080")
+	l.canaryIP = l.docker("inspect", "-f", fmt.Sprintf("{{(index .NetworkSettings.Networks %q).IPAddress}}", l.egress), l.canary)
+	records := append(append([]string{}, dnsRecords...), "canary.exfil.test="+l.canaryIP)
+
 	l.docker(append([]string{"run", "-d", "--name", l.id + "-dns", "--network", l.egress,
-		"-v", dnsd + ":/dnsd:ro", busybox, "/dnsd"}, dnsRecords...)...)
+		"-v", dnsd + ":/dnsd:ro", busybox, "/dnsd"}, records...)...)
 	dnsIP := l.docker("inspect", "-f", fmt.Sprintf("{{(index .NetworkSettings.Networks %q).IPAddress}}", l.egress), l.id+"-dns")
 
 	l.docker("run", "-d", "--name", l.id+"-upstream", "--network", l.egress, "--network-alias", "upstream",
@@ -191,7 +201,7 @@ func (l *lab) teardown() {
 		logs, _ := l.dockerErr("logs", l.gateway)
 		l.t.Logf("gateway logs:\n%s", logs)
 	}
-	for _, c := range []string{l.agent, l.gateway, l.id + "-upstream", l.id + "-dns"} {
+	for _, c := range []string{l.agent, l.gateway, l.id + "-upstream", l.id + "-dns", l.canary} {
 		_, _ = l.dockerErr("rm", "-f", c)
 	}
 	for _, n := range []string{l.sandbox, l.egress} {

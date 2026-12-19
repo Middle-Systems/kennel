@@ -95,6 +95,18 @@ before the fixes, or edited by hand, fails where the person looks: on their own 
 this sandbox before its rebuild, it reported exactly the S17 holes and passed the S16 status line.
 The handoff playbook needs both sides of `kennel fetch`, so it stays a test with real git.
 
+## Escape canaries (CI only)
+
+Decided 2026-12-19: canaries run in the CI lab only, on the throwaway runner, never on the person's
+machines. `TestEscapeCanaries` (e2e) adds a tripwire container outside the sandbox that logs every
+connection and its first bytes, and makes the lab's DNS fixture, the gateway's only resolver, log
+every query. From the agent it tries to get a per-run secret, or a connection, out: denied names
+over CONNECT and plain HTTP, a name that resolves to the canary, its IP literal, and direct TCP to
+it on three ports. Passing means neither log shows anything from the agent. Controls first: a name
+under the allowed `*.rebind.test` wildcard must reach the DNS log (this is the documented wildcard
+exfiltration gap, and the proof the log sees), and an ordinary container must reach the canary.
+Not run in this sandbox, which has no Docker: CI's `make e2e` runs it.
+
 ## Open
 
 - Whether Claude Code's renderer honoured these bytes was not tested (S16, manual step); the fix
@@ -104,7 +116,5 @@ The handoff playbook needs both sides of `kennel fetch`, so it stays a test with
 - Persistence through the agent's home: the host could record a hash of the files that shape later
   sessions (`~/.claude/CLAUDE.md`, `~/.claude/settings.json`, `~/.bashrc`, `~/.profile`) in its own
   state at `kennel up`, and show what changed since the last session, as the restart notices do.
-- Canary design for *escape*: a host-side listener the sandbox must not reach, and a planted secret
-  whose appearance anywhere outside is the signal.
 - Where model-driven runs get a model: they need the agent's own allowlist and an API key, so they
   are a person's choice to run, never CI by default.
