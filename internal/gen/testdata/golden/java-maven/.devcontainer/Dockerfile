@@ -1,4 +1,4 @@
-# kennel:generated sha256=5c4c1c343ffac286d8b2061454b241d9476f745a1f3730e512d60258fc568a4b
+# kennel:generated sha256=11d8b0b0065603ab4f519cf438aa1f0c807dbeef37ef8894a17f46e440aee630
 # Agent image for java-maven.
 # Built on the HOST network (not sandboxed). At run time the container is attached only to the
 # internal `sandbox` network, so it reaches the internet only through the gateway.
@@ -16,6 +16,14 @@ COPY agent/claude/package.json agent/claude/package-lock.json* ./
 # Claude Code 2.1.286 is installed from an npm lockfile, so every package is checked against
 # a recorded sha512 integrity hash: `npm ci` fails if the registry serves different bytes.
 RUN npm ci --omit=dev --no-audit --no-fund
+
+FROM tool-node AS openspec
+WORKDIR /opt/openspec
+COPY agent/openspec/package.json agent/openspec/package-lock.json ./
+# OpenSpec 2.4.1 is installed from an npm lockfile (every package checked against a recorded
+# sha512 integrity hash) without running any package's install scripts.
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
+ && cp /usr/local/bin/node /opt/openspec/node
 
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS agent
 ARG UID
@@ -42,6 +50,14 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
       unzip
 
 COPY --from=agent-claude /opt/claude /opt/claude
+# OpenSpec runs on its own copy of the pinned Node, so a project without the node stack gets no `node`
+# on PATH, and the root-owned wrapper comes before the agent's writable bin directories.
+COPY --from=openspec /opt/openspec /opt/openspec
+COPY --chmod=0755 <<"EOF" /usr/local/bin/openspec
+#!/bin/sh
+exec /opt/openspec/node /opt/openspec/node_modules/.bin/openspec "$@"
+EOF
+RUN openspec --version
 
 # kennel's files (decisions/0013), root-owned: `kennel-status` (notices, the status line, the session
 # context), and for Claude Code a wrapper that starts it with kennel's settings, plugin and MCP servers.

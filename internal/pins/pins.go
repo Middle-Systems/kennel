@@ -54,7 +54,7 @@ func BrowserLock() (pkgJSON, lockJSON []byte) {
 
 // OpenSpecVersion is the OpenSpec CLI every agent image carries, pinned with its dependencies by the
 // lockfile below (scripts/update-openspec-lock.sh).
-const OpenSpecVersion = "PENDING-update-openspec-lock"
+const OpenSpecVersion = "2.4.1"
 
 //go:embed openspec/package.json openspec/package-lock.json
 var openspecFS embed.FS

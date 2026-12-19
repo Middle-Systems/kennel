@@ -103,12 +103,13 @@ func TestInitCreatesTheFiles(t *testing.T) {
 		".devcontainer/Dockerfile", ".devcontainer/compose.yaml", ".devcontainer/devcontainer.json",
 		".devcontainer/entrypoint.sh", ".devcontainer/.gitattributes",
 		".devcontainer/agent/claude/package.json", ".devcontainer/agent/claude/package-lock.json",
+		".devcontainer/agent/openspec/package.json", ".devcontainer/agent/openspec/package-lock.json",
 	} {
 		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(want))); err != nil {
 			t.Errorf("missing %s", want)
 		}
 	}
-	if len(rep.Written) != 10 {
+	if len(rep.Written) != 12 {
 		t.Errorf("wrote %d files: %v", len(rep.Written), rep.Written)
 	}
 	fi, _ := os.Stat(filepath.Join(root, ".devcontainer/entrypoint.sh"))
@@ -418,8 +419,11 @@ func TestWarnings(t *testing.T) {
 			df = string(a.File.Content)
 		}
 	}
-	if !strings.Contains(df, "WARNING") || strings.Contains(df, "npm ci") || strings.Contains(df, "sha512") {
-		t.Errorf("an unpinned version must not claim a verified install:\n%s", df)
+	// Only the agent's own stage: OpenSpec's stage is always installed from a kennel-held lockfile.
+	stage := df[strings.Index(df, "AS agent-claude"):]
+	stage = stage[:strings.Index(stage, "\nFROM ")]
+	if !strings.Contains(stage, "WARNING") || strings.Contains(stage, "npm ci") || strings.Contains(stage, "sha512") {
+		t.Errorf("an unpinned version must not claim a verified install:\n%s", stage)
 	}
 }
 
