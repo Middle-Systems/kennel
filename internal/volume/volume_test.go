@@ -458,7 +458,7 @@ func TestHandoffPlaybookDisguisedPathsAreGated(t *testing.T) {
 		// Windows drops trailing dots and spaces from names; HFS+ ignores zero-width characters.
 		".devcontainer./devcontainer.json": "trailing dot",
 		".husky /pre-commit":               "trailing space",
-		".devcontaine‌r/x.json":            "zero-width non-joiner",
+		".devcontaine\u200cr/x.json":       "zero-width non-joiner",
 		// Read from any directory, not only the root.
 		"src/.gitattributes": "attributes in a subdirectory",
 		"web/.envrc":         "direnv runs it on cd",
@@ -476,13 +476,19 @@ func TestHandoffPlaybookDisguisedPathsAreGated(t *testing.T) {
 	w := newWorld(t)
 	w.seed()
 	w.agentGit("checkout", "-q", "-b", "handoff")
+	// Straight into the index, not through this file system: the agent commits on Linux, where every
+	// one of these paths exists, but a case-insensitive host (macOS) would write .DEVCONTAINER/ into
+	// the seeded .devcontainer/ and git would record the lowercase path.
+	blob := filepath.Join(t.TempDir(), "planted")
+	write(t, filepath.Dir(blob), "planted", "planted\n", 0o644)
+	sha := w.agentGit("hash-object", "-w", blob)
 	for p := range gated {
-		write(t, w.work, p, "planted\n", 0o644)
+		w.agentGit("update-index", "--add", "--cacheinfo", "100644,"+sha+","+p)
 	}
 	for _, p := range ordinary {
 		write(t, w.work, p, "fine\n", 0o644)
 	}
-	w.agentGit("add", "-A")
+	w.agentGit(append([]string{"add", "--"}, ordinary...)...)
 	w.agentGit("commit", "-q", "-m", "handoff")
 
 	r := w.fetch(".devcontainer", ".kennel", ".husky")
