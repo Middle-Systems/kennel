@@ -1,4 +1,4 @@
-# kennel:generated sha256=2472abb4b259f8804043557ca7550a5d5362da3e9502a6710599b139d390331e
+# kennel:generated sha256=bba014515c8173a624d9be8e1935c08e45dcbf351169e7816c0f1cc12e26d3e3
 # Sandbox topology for cellwall (kennel docs: architecture.md).
 #
 #   agent   --sandbox (internal, host-isolated)-->  gateway  --egress-->  internet
@@ -84,8 +84,11 @@ services:
     mem_limit: 8g
     cpus: ${KENNEL_CPUS:-4}
     read_only: false
+    # exec: Docker mounts a tmpfs noexec unless told otherwise, and toolchains build and run
+    # binaries in /tmp (`go test`, `go run`). It protects nothing: the workspace is writable and
+    # executable.
     tmpfs:
-      - /tmp:rw,nosuid,nodev,size=1g,mode=1777
+      - /tmp:rw,exec,nosuid,nodev,size=1g,mode=1777
     environment:
       ALL_PROXY: "http://gateway:3128"
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
