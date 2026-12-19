@@ -20,9 +20,11 @@ docker="$(command -v docker)"
 if [ -z "$docker" ]; then echo "STOP: docker not found on PATH" >&2; exit 1; fi
 
 # name | candidate tags, first that exists wins | command printing the toolchain version
+# Node stays on 24 (LTS to 2028-04): from 25 on, Node no longer ships corepack, which the agent
+# image uses to provide pnpm and yarn (`corepack enable`); the check below refuses an image without it.
 images=(
   "debian|debian:$release-slim|true"
-  "node|node:lts-$release-slim|node --version"
+  "node|node:24-$release-slim|node --version"
   "golang|golang:$release|go version"
   "rust|rust:slim-$release|rustc --version"
   "dotnet|mcr.microsoft.com/dotnet/sdk:10.0-$release-slim mcr.microsoft.com/dotnet/sdk:10.0-$release mcr.microsoft.com/dotnet/sdk:10.0-noble|dotnet --version"
@@ -74,6 +76,8 @@ for entry in "${images[@]}"; do
       fail=1; continue
     fi
     deb="$want_debian (SDK copied from $os, console app built and run)"
+  elif [ "$name" = node ] && ! "$docker" run --rm --network none --entrypoint sh "$ref" -c 'command -v corepack' >/dev/null 2>&1; then
+    echo "FAIL  $name: no corepack in $ref (the agent image runs \`corepack enable\` for pnpm and yarn)"; fail=1; continue
   elif [ "${deb%%.*}" != "$want_debian" ]; then
     echo "FAIL  $name: Debian $deb, but the base is Debian $want_debian ($ref)"; fail=1; continue
   fi
