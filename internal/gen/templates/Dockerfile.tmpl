@@ -6,10 +6,8 @@
 
 ARG UID=1000
 ARG GID=1000
-{{- if or .Node .Claude}}
 
 FROM {{.Pins.node}} AS tool-node
-{{- end}}
 {{- if .Go}}
 
 FROM {{.Pins.golang}} AS tool-go
@@ -38,6 +36,14 @@ RUN echo "WARNING: Claude Code {{.ClaudeVersion}} is installed without a kennel 
  && npm install --omit=dev --no-audit --no-fund
 {{- end}}
 {{- end}}
+
+FROM tool-node AS openspec
+WORKDIR /opt/openspec
+COPY agent/openspec/package.json agent/openspec/package-lock.json ./
+# OpenSpec {{.OpenSpecVersion}} is installed from an npm lockfile (every package checked against a recorded
+# sha512 integrity hash) without running any package's install scripts.
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
+ && cp /usr/local/bin/node /opt/openspec/node
 
 FROM {{.BaseImage}} AS agent
 ARG UID
@@ -79,6 +85,14 @@ ENV DOTNET_ROOT=/usr/share/dotnet
 {{- if .Claude}}
 COPY --from=agent-claude /opt/claude /opt/claude
 {{- end}}
+# OpenSpec runs on its own copy of the pinned Node, so a project without the node stack gets no `node`
+# on PATH, and the root-owned wrapper comes before the agent's writable bin directories.
+COPY --from=openspec /opt/openspec /opt/openspec
+COPY --chmod=0755 <<"EOF" /usr/local/bin/openspec
+#!/bin/sh
+exec /opt/openspec/node /opt/openspec/node_modules/.bin/openspec "$@"
+EOF
+RUN openspec --version
 
 # kennel's files (decisions/0013), root-owned: `kennel-status` (notices, the status line, the session
 # context), and for Claude Code a wrapper that starts it with kennel's settings, plugin and MCP servers.

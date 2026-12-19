@@ -3,7 +3,8 @@
 // hashes make `npm ci` fail if the registry serves different bytes.
 //
 // Nothing here is fetched at run time. Refresh with scripts/update-pins.sh (images; it prints the constants below), by hand for
-// the agent's lockfile, and with scripts/update-browser-lock.sh for the browser's; each is reviewed
+// the agent's lockfile, with scripts/update-browser-lock.sh for the browser's, and with
+// scripts/update-openspec-lock.sh for OpenSpec's; each is reviewed
 // like any other dependency change, and TestPinsAreWellFormed rejects tag-only references.
 package pins
 
@@ -47,6 +48,23 @@ func BrowserLock() (pkgJSON, lockJSON []byte) {
 	l, err2 := browserFS.ReadFile("browser/package-lock.json")
 	if err1 != nil || err2 != nil {
 		panic("pins: the browser lockfile is not embedded") // a build problem, caught by the tests
+	}
+	return p, l
+}
+
+// OpenSpecVersion is the OpenSpec CLI every agent image carries, pinned with its dependencies by the
+// lockfile below (scripts/update-openspec-lock.sh).
+const OpenSpecVersion = "PENDING-update-openspec-lock"
+
+//go:embed openspec/package.json openspec/package-lock.json
+var openspecFS embed.FS
+
+// OpenSpecLock returns the package.json and package-lock.json that pin OpenSpec.
+func OpenSpecLock() (pkgJSON, lockJSON []byte) {
+	p, err1 := openspecFS.ReadFile("openspec/package.json")
+	l, err2 := openspecFS.ReadFile("openspec/package-lock.json")
+	if err1 != nil || err2 != nil {
+		panic("pins: the openspec lockfile is not embedded") // a build problem, caught by the tests
 	}
 	return p, l
 }

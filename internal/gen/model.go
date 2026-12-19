@@ -61,6 +61,8 @@ type Data struct {
 	ClaudeVersion string
 	ClaudePinned  bool // a kennel-held lockfile exists for ClaudeVersion
 
+	OpenSpecVersion string // every agent image carries OpenSpec, from a kennel-held lockfile
+
 	AptPackages []string
 	Caches      []CacheVolume
 	Ports       []int
@@ -92,7 +94,7 @@ func NewData(in Inputs) (*Data, error) {
 	if project == "" {
 		return nil, fmt.Errorf("gen: config has no project name")
 	}
-	d := &Data{Cfg: c, Project: project, Layout: LayoutFor(c), Pins: pins.All(), ImageName: "kennel-" + project + "-agent:local"}
+	d := &Data{Cfg: c, Project: project, Layout: LayoutFor(c), Pins: pins.All(), ImageName: "kennel-" + project + "-agent:local", OpenSpecVersion: pins.OpenSpecVersion}
 
 	// Stacks.
 	if c.Stacks.Auto {

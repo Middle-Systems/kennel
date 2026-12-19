@@ -192,6 +192,9 @@ func Committed(in Inputs, seedPresets []string) ([]File, error) {
 			add(dir+"/agent/claude/package.json", Verbatim, 0o644, "", pkg)
 		}
 	}
+	pkg, lock := pins.OpenSpecLock()
+	add(dir+"/agent/openspec/package.json", Verbatim, 0o644, "", string(pkg))
+	add(dir+"/agent/openspec/package-lock.json", Verbatim, 0o644, "", string(lock))
 	if d.Cfg.Browser != nil {
 		body, err := render("browser.Dockerfile.tmpl", d)
 		if err != nil {
