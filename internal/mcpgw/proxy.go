@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -65,6 +66,8 @@ type Record struct {
 	RPCID   string `json:"rpc_id,omitempty"`
 	Method  string `json:"method,omitempty"`
 	Tool    string `json:"tool,omitempty"`
+	// Path is the request path of a declared route (not set for MCP calls).
+	Path string `json:"path,omitempty"`
 	// Action is allow or deny (request phase) and allow or error (result phase).
 	Action string `json:"action"`
 	Reason string `json:"reason,omitempty"`
@@ -166,7 +169,19 @@ func NewProxy(o ProxyOptions) (*Proxy, error) {
 		if !pool.AppendCertsFromPEM(pem) {
 			return nil, fmt.Errorf("mcpgw: ca_file %s holds no PEM certificates", p.cfg.CAFile)
 		}
-		tlsCfg = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12, ServerName: p.upHost}
+		serverName := p.upHost
+		if p.cfg.ServerName != "" {
+			serverName = p.cfg.ServerName // the upstream is reached by an address its certificate does not name
+		}
+		tlsCfg = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12, ServerName: serverName}
+		if p.cfg.ClientCert != "" {
+			// Mutual TLS: the proxy, not the agent, holds the client key (ADR 0011).
+			cert, err := tls.LoadX509KeyPair(p.cfg.ClientCert, p.cfg.ClientKey)
+			if err != nil {
+				return nil, fmt.Errorf("mcpgw: client certificate: %w", err)
+			}
+			tlsCfg.Certificates = []tls.Certificate{cert}
+		}
 	}
 	if a := p.cfg.Auth; a != nil {
 		v, err := readSecret(a.SecretFile)
@@ -243,6 +258,17 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Only the configured path, matched exactly, is served. The upstream is never derived from the
 	// request: not from Host, not from an absolute-form URI, not from the path.
 	if r.URL.Path != p.cfg.Path || r.URL.RawPath != "" {
+		// Not the MCP endpoint: a declared route, or nothing. Encoded characters (RawPath) and any
+		// path that is not already clean (.., //, a trailing /.) are refused outright, so a route
+		// prefix can only ever match the path the upstream will see.
+		if r.URL.RawPath == "" && path.Clean(r.URL.Path) == r.URL.Path {
+			for _, rt := range p.cfg.Routes {
+				if rt.Matches(r.URL.Path) {
+					p.serveRoute(w, r, rt, base, start)
+					return
+				}
+			}
+		}
 		deny(http.StatusNotFound, "path", "not found")
 		return
 	}

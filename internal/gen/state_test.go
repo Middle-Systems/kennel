@@ -16,7 +16,7 @@ func TestComposePathTranslatesWindowsPaths(t *testing.T) {
 			t.Errorf("ComposePath(%q) = %q, want %q", in, got, want)
 		}
 	}
-	f, err := EnvFile(1000, 1000, `C:\Users\me\proj`, `C:\Users\me\proj\.kennel\state`, "img", 0)
+	f, err := EnvFile(1000, 1000, `C:\Users\me\proj`, `C:\Users\me\proj\.kennel\state`, "img", 0, "abc1234", "0123456789abcdef")
 	if err != nil {
 		t.Fatal(err)
 	}

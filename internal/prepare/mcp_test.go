@@ -1,6 +1,7 @@
 package prepare
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -170,5 +171,148 @@ func TestCheckMCPUIDsRefusesYourUID(t *testing.T) {
 	// The default uid (61001) must be refused too if it happens to be yours.
 	if err := checkMCPUIDs(mcpOnlyConfig(t, ""), 61001); err == nil {
 		t.Error("a default server uid equal to yours must be refused")
+	}
+}
+
+// prepare tells the sandbox what it should be running (decisions/0013): status.json for
+// kennel-status, the same identities in compose.env for a container to record at start, and a
+// read-only mount of the status directory.
+func TestPrepareWritesAgentStatus(t *testing.T) {
+	root := initialised(t, "go-http")
+	secrets := t.TempDir()
+	withMCPConfig(t, root, secrets, false)
+	reinit(t, root)
+	if _, err := Run(Options{Root: root}); err != nil {
+		t.Fatal(err)
+	}
+	var st struct {
+		Kennel, AgentImage, Context string
+	}
+	b := read(t, root, ".kennel/state/agent/status.json")
+	if err := json.Unmarshal([]byte(b), &st); err != nil {
+		t.Fatal(err)
+	}
+	var raw map[string]string
+	_ = json.Unmarshal([]byte(b), &raw)
+	if raw["agent_image"] == "" || len(raw["agent_image"]) != 16 {
+		t.Errorf("agent_image: %q", raw["agent_image"])
+	}
+	for _, want := range []string{"inside kennel", "not a bug to work around", "do not ask the user to", "commit your work; do not push", `MCP server "printer" at http://printer:8080/mcp`, "Read-only by design"} {
+		if !strings.Contains(raw["context"], want) {
+			t.Errorf("context lacks %q:\n%s", want, raw["context"])
+		}
+	}
+	if strings.Contains(raw["context"], "kennel allow") {
+		t.Errorf("the briefing hands the agent the command that widens the sandbox (ADR 0015):\n%s", raw["context"])
+	}
+	env := read(t, root, ".kennel/state/compose.env")
+	if !strings.Contains(env, "KENNEL_AGENT_IMAGE="+raw["agent_image"]) || !strings.Contains(env, "KENNEL_BUILD="+raw["kennel"]) {
+		t.Errorf("compose.env must carry the same identities:\n%s", env)
+	}
+	if ov := read(t, root, ".kennel/state/compose.override.yaml"); !strings.Contains(ov, `target: "/etc/kennel/status"`) {
+		t.Error("the status directory is not mounted into the agent")
+	}
+}
+
+func TestPrepareLocksClaudeCodeToTheDeclaredMCPServers(t *testing.T) {
+	type managed struct {
+		OnlyManaged *bool `json:"allowManagedMcpServersOnly"`
+		Allowed     *[]struct {
+			ServerURL string `json:"serverUrl"`
+		} `json:"allowedMcpServers"`
+	}
+	load := func(root string) managed {
+		t.Helper()
+		var m managed
+		if err := json.Unmarshal([]byte(read(t, root, ".kennel/state/claude-code/managed-settings.json")), &m); err != nil {
+			t.Fatal(err)
+		}
+		if m.OnlyManaged == nil || !*m.OnlyManaged || m.Allowed == nil {
+			t.Fatalf("the allowlist must be managed-only and present (absent means every server): %+v", m)
+		}
+		if ov := read(t, root, ".kennel/state/compose.override.yaml"); !strings.Contains(ov, "target: \"/etc/claude-code\"\n        read_only: true") {
+			t.Fatalf("managed settings are not mounted read-only at /etc/claude-code:\n%s", ov)
+		}
+		return m
+	}
+
+	// No servers declared: an empty allowlist, which allows none of the agent's own.
+	root := initialised(t, "go-http")
+	if _, err := Run(Options{Root: root}); err != nil {
+		t.Fatal(err)
+	}
+	if m := load(root); len(*m.Allowed) != 0 {
+		t.Errorf("no servers are declared, yet the allowlist has %+v", *m.Allowed)
+	}
+
+	// Declared servers: exactly their URLs, the ones the agent's --mcp-config points at.
+	withMCPConfig(t, root, t.TempDir(), true)
+	reinit(t, root)
+	if _, err := Run(Options{Root: root}); err != nil {
+		t.Fatal(err)
+	}
+	var client struct {
+		MCPServers map[string]struct{ URL string } `json:"mcpServers"`
+	}
+	if err := json.Unmarshal([]byte(read(t, root, ".kennel/state/mcp/agent/mcp.json")), &client); err != nil {
+		t.Fatal(err)
+	}
+	m := load(root)
+	got := map[string]bool{}
+	for _, a := range *m.Allowed {
+		got[a.ServerURL] = true
+	}
+	if len(got) != len(client.MCPServers) || len(got) != 2 {
+		t.Errorf("allowlist %v does not match the declared servers %v", got, client.MCPServers)
+	}
+	for name, s := range client.MCPServers {
+		if !got[s.URL] {
+			t.Errorf("declared server %s (%s) is not allowed: it would vanish from the agent", name, s.URL)
+		}
+	}
+}
+
+func TestPrepareWithTheBrowser(t *testing.T) {
+	root := initialised(t, "go-http")
+	cfgPath := filepath.Join(root, ".kennel", "config.yaml")
+	b, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfgPath, append(b, []byte("\nbrowser:\n  ports: [5173]\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reinit(t, root)
+	if _, err := Run(Options{Root: root}); err != nil {
+		t.Fatal(err)
+	}
+	var st struct {
+		Context string
+		Addons  []struct{ Name, Kind string }
+	}
+	if err := json.Unmarshal([]byte(read(t, root, ".kennel/state/agent/status.json")), &st); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Addons) != 1 || st.Addons[0].Name != "browser" || st.Addons[0].Kind != "browser" {
+		t.Errorf("status.json add-ons: %+v", st.Addons)
+	}
+	for _, want := range []string{"A browser", "http://browser:8931/mcp", "http://localhost:5173", "reaches nothing else", "rather than installing a browser"} {
+		if !strings.Contains(st.Context, want) {
+			t.Errorf("briefing lacks %q:\n%s", want, st.Context)
+		}
+	}
+	if m := read(t, root, ".kennel/state/claude-code/managed-settings.json"); !strings.Contains(m, `"serverUrl": "http://browser:8931/mcp"`) {
+		t.Errorf("the browser is not in the managed MCP allowlist:\n%s", m)
+	}
+	if p := read(t, root, ".kennel/state/mcp/browser/proxy.json"); !strings.Contains(p, "browser_run_code_unsafe") || !strings.Contains(p, "http://mcp-browser:8931/mcp") {
+		t.Errorf("browser proxy config:\n%s", p)
+	}
+	if e := read(t, root, ".kennel/state/mcp/browser/egress.json"); !strings.Contains(e, `"agent:5173"`) || strings.Contains(e, "192.168") {
+		t.Errorf("browser egress config:\n%s", e)
+	}
+	for _, f := range []string{"Dockerfile", "package-lock.json", "relay.mjs", "config.json"} {
+		if read(t, root, ".devcontainer/browser/"+f) == "" {
+			t.Errorf("init did not write .devcontainer/browser/%s", f)
+		}
 	}
 }

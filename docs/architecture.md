@@ -42,5 +42,5 @@ See `threat-model.md` for what this does and does not protect, and `spikes.md` f
   way out.
 - State: `.kennel/state/mcp/NAME/{proxy,egress}.json` (no secret values), the agent's client
   config `.kennel/state/mcp/agent/mcp.json` (read-only at `/etc/kennel/mcp/mcp.json`; `kennel run`
-  passes `--mcp-config`), audit logs in the volumes `audit-mcpproxy-NAME` and
+  starts Claude Code with it through the image's `claude` wrapper, decisions/0013), audit logs in the volumes `audit-mcpproxy-NAME` and
   `audit-mcpegress-NAME` (`kennel logs --mcp NAME [--egress]`). Changing a server means `kennel init` and a restart.

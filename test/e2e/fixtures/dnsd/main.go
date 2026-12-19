@@ -1,7 +1,8 @@
 // Command dnsd is a tiny authoritative DNS server for the end-to-end tests. It answers A and AAAA
 // queries for the names given as name=ip[,ip...] arguments and returns NXDOMAIN for anything else.
 // It exists so tests can make ordinary-looking hostnames resolve to loopback, private, link-local
-// and metadata addresses without touching real DNS.
+// and metadata addresses without touching real DNS. Every query is logged, so it doubles as the DNS
+// canary: a name the gateway never resolved never appears in its log.
 package main
 
 import (
@@ -105,6 +106,7 @@ func answer(q []byte) []byte {
 	qtype := binary.BigEndian.Uint16(q[i : i+2])
 	end := i + 4
 	name := strings.ToLower(strings.Join(labels, "."))
+	log.Printf("query %s type=%d", name, qtype)
 
 	addrs, known := records[name]
 	resp := append([]byte(nil), q[:end]...)

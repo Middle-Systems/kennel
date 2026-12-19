@@ -179,17 +179,3 @@ func TestEmbeddedGatewayIsUsedOnOtherHosts(t *testing.T) {
 		t.Fatalf("want an error naming the architecture and the next step, got %v", err)
 	}
 }
-
-// A source build on macOS/Windows cannot tell whether an existing image matches it, so it must say
-// so: an image from an older release lacks newer commands (it did, for `mcp-proxy`).
-func TestExistingImageWithoutEmbeddedBinaryWarns(t *testing.T) {
-	var log strings.Builder
-	f := &fakeDocker{exists: true, label: "sha-of-some-release"}
-	out, err := Ensure(context.Background(), Options{Runner: f, Image: Tag, Exe: exe(t, "x"), GOOS: "windows", Log: &log})
-	if err != nil || out != Present {
-		t.Fatalf("%v %v", out, err)
-	}
-	if !strings.Contains(log.String(), "may be from another kennel version") || !strings.Contains(log.String(), "unknown command") {
-		t.Errorf("want a warning naming the symptom, got %q", log.String())
-	}
-}

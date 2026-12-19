@@ -1,4 +1,4 @@
-# kennel:generated sha256=f136cce163a390a1583d5ee24a7680be1d3492e7d063ada10d3562357e611f2b
+# kennel:generated sha256=1a38dfa9ff0d15ea2fd318c2fd0be52cab283b62d03dc8a667ba5ab47beabe2f
 # Sandbox topology for rust-axum (kennel docs: architecture.md).
 #
 #   agent   --sandbox (internal, host-isolated)-->  gateway  --egress-->  internet
@@ -84,8 +84,11 @@ services:
     mem_limit: 8g
     cpus: ${KENNEL_CPUS:-4}
     read_only: false
+    # exec: Docker mounts a tmpfs noexec unless told otherwise, and toolchains build and run
+    # binaries in /tmp (`go test`, `go run`). It protects nothing: the workspace is writable and
+    # executable.
     tmpfs:
-      - /tmp:rw,nosuid,nodev,size=1g,mode=1777
+      - /tmp:rw,exec,nosuid,nodev,size=1g,mode=1777
     environment:
       ALL_PROXY: "http://gateway:3128"
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
@@ -95,6 +98,8 @@ services:
       ENABLE_CLAUDEAI_MCP_SERVERS: "false"
       HTTPS_PROXY: "http://gateway:3128"
       HTTP_PROXY: "http://gateway:3128"
+      KENNEL_STARTED_IMAGE: "${KENNEL_AGENT_IMAGE:-}"
+      KENNEL_STARTED_KENNEL: "${KENNEL_BUILD:-}"
       LANG: "C.UTF-8"
       NO_PROXY: "gateway,localhost,127.0.0.1"
       all_proxy: "http://gateway:3128"

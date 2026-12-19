@@ -143,6 +143,7 @@ type mcpRecord struct {
 	Reason string    `json:"reason"`
 	Status int       `json:"status"`
 	HTTP   string    `json:"http_method"`
+	Path   string    `json:"path"`
 }
 
 func (r mcpRecord) match(f auditlog.Filter) bool {
@@ -165,6 +166,9 @@ func printMCPLine(w io.Writer, line []byte, f auditlog.Filter, asJSON bool) bool
 	what := r.Method
 	if what == "" {
 		what = r.HTTP
+		if r.Path != "" {
+			what += " " + r.Path // a declared route (an upload)
+		}
 	}
 	if r.Tool != "" {
 		what += " " + r.Tool

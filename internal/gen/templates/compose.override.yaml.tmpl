@@ -1,10 +1,17 @@
 # Per-session additions to compose.yaml, written by `kennel prepare`. Not committed.
 # Protected paths are mounted read-only over the writable workspace; each parent directory is
 # pinned as its own mount point so it cannot be renamed away and replaced (kennel docs: decisions/0002).
-{{- if or .Mounts .Secrets .MCPClient .MCPMounts}}
+{{- if or .Mounts .Secrets .MCPClient .MCPMounts .AgentStatus .ClaudeManaged .ConfigHashes .GitEnv}}
 services:
-{{- if or .Mounts .Secrets .MCPClient}}
+{{- if or .Mounts .Secrets .MCPClient .AgentStatus .ClaudeManaged .GitEnv}}
   agent:
+{{- if .GitEnv}}
+    # Your git identity, from your user config: per person, so here and not in compose.yaml.
+    environment:
+{{- range .GitEnv}}
+      {{.Key}}: {{.Value | q}}
+{{- end}}
+{{- end}}
     volumes:
 {{- range .Mounts}}
       - type: bind
@@ -34,6 +41,27 @@ services:
         bind:
           create_host_path: false
 {{- end}}
+{{- if .AgentStatus}}
+      # What the host says about this sandbox now (kennel-status compares it with what this container
+      # started with: decisions/0013). Read-only; a directory, so rewrites are seen.
+      - type: bind
+        source: {{.AgentStatus | q}}
+        target: "/etc/kennel/status"
+        read_only: true
+        bind:
+          create_host_path: false
+{{- end}}
+{{- if .ClaudeManaged}}
+      # Claude Code's managed settings: the declared MCP servers and no others, whatever the agent
+      # or the user adds to its own configuration (decisions/0015). Read-only; a directory, so
+      # rewrites are seen.
+      - type: bind
+        source: {{.ClaudeManaged | q}}
+        target: "/etc/claude-code"
+        read_only: true
+        bind:
+          create_host_path: false
+{{- end}}
 {{- if .HideState}}
       # Hides the gateway's state directory (effective policy, audit log) from the agent.
       - type: tmpfs
@@ -59,6 +87,12 @@ services:
         bind:
           create_host_path: false
 {{- end}}
+{{- end}}
+{{- range .ConfigHashes}}
+  # Reads its configuration only at start: the hash makes `kennel up` recreate it when that changes.
+  {{.Key}}:
+    labels:
+      dev.kennel.config: {{.Value | q}}
 {{- end}}
 {{- else}}
 services: {}

@@ -2,9 +2,10 @@
 // content: base and toolchain images by digest, and the agent by a lockfile whose integrity
 // hashes make `npm ci` fail if the registry serves different bytes.
 //
-// Nothing here is fetched at run time. Refresh with scripts/update-pins.sh (images) and
-// `make update-claude-lock` (agent); both are reviewed like any other dependency change, and
-// TestPinsAreWellFormed rejects tag-only references.
+// Nothing here is fetched at run time. Refresh with scripts/update-pins.sh (images; it prints the constants below), by hand for
+// the agent's lockfile, with scripts/update-browser-lock.sh for the browser's, and with
+// scripts/update-openspec-lock.sh for OpenSpec's; each is reviewed
+// like any other dependency change, and TestPinsAreWellFormed rejects tag-only references.
 package pins
 
 import (
@@ -34,28 +35,69 @@ func ClaudeLock(version string) (pkgJSON, lockJSON []byte, ok bool) {
 	return p, l, true
 }
 
+// BrowserMCPVersion is the Playwright MCP the browser capability installs (decisions/0015), pinned
+// with its dependencies (Playwright, which fixes the Chromium build) by the lockfile below.
+const BrowserMCPVersion = "0.0.87"
+
+//go:embed browser/package.json browser/package-lock.json
+var browserFS embed.FS
+
+// BrowserLock returns the package.json and package-lock.json that pin Playwright MCP.
+func BrowserLock() (pkgJSON, lockJSON []byte) {
+	p, err1 := browserFS.ReadFile("browser/package.json")
+	l, err2 := browserFS.ReadFile("browser/package-lock.json")
+	if err1 != nil || err2 != nil {
+		panic("pins: the browser lockfile is not embedded") // a build problem, caught by the tests
+	}
+	return p, l
+}
+
+// OpenSpecVersion is the OpenSpec CLI every agent image carries, pinned with its dependencies by the
+// lockfile below (scripts/update-openspec-lock.sh).
+const OpenSpecVersion = "2.4.1"
+
+//go:embed openspec/package.json openspec/package-lock.json
+var openspecFS embed.FS
+
+// OpenSpecLock returns the package.json and package-lock.json that pin OpenSpec.
+func OpenSpecLock() (pkgJSON, lockJSON []byte) {
+	p, err1 := openspecFS.ReadFile("openspec/package.json")
+	l, err2 := openspecFS.ReadFile("openspec/package-lock.json")
+	if err1 != nil || err2 != nil {
+		panic("pins: the openspec lockfile is not embedded") // a build problem, caught by the tests
+	}
+	return p, l
+}
+
 // Toolchain versions inside the pinned images, for warnings when a repository asks for something
 // newer (the generated image sets GOTOOLCHAIN=local, so it never downloads a toolchain itself).
 const (
-	GoVersion     = "1.27.1"
+	GoVersion     = "1.27.5"
 	NodeVersion   = "24.21.0"
-	RustVersion   = "1.98.1"
-	DotnetVersion = "9.0.318"
+	RustVersion   = "1.100.1"
+	DotnetVersion = "10.0.405"
 )
 
 // Image names. Each value is "repository:tag@sha256:digest": the tag documents intent, the digest
-// is what is actually pulled (the tag can move; the digest cannot).
+// is what is actually pulled (the tag can move; the digest cannot). Every image is on the Debian
+// release of the base (13, trixie, since 2026-12-18), except the .NET SDK image, which only donates
+// its portable SDK tree (see Dotnet).
 const (
 	// Debian is the base of the agent image.
-	Debian = "debian:bookworm-slim@sha256:3783cc01769c7b2b1b83a5c5ad96c815348e28ed7da68e2e3687004faa906251"
-	// Node supplies Node.js (24.x LTS at pin time) both for node projects and to install the agent.
+	Debian = "debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0"
+	// Node supplies Node.js 24 LTS both for node projects and to install the agent. Pinned by major
+	// version, never `lts`: a refresh must not move projects to a new Node major (25 dropped corepack,
+	// which provides pnpm and yarn here). Only its portable /usr/local is copied, so the image's own
+	// Debian release does not matter; this is the 24.21.0 pin that built every project before trixie.
 	Node = "node:lts-bookworm-slim@sha256:0e0ff40c39bc087845bfb27465a0df4ea419520094bc35842ff83dd8cbe6f9b6"
-	// Golang supplies the Go toolchain (1.27.1 at pin time).
-	Golang = "golang:bookworm@sha256:69a7b9788769bec032d238959b61854e9ae87f57be9029ec04e9885fabf99195"
-	// Rust supplies the Rust toolchain (1.98.1 at pin time).
-	Rust = "rust:slim-bookworm@sha256:ff521445a372125ed4f76e1453a1f8098f2d05332d1601d30db1c1f62757e730"
-	// Dotnet supplies the .NET SDK (9.0.318 at pin time).
-	Dotnet = "mcr.microsoft.com/dotnet/sdk:9.0-bookworm-slim@sha256:01fabc4758d1d74e39eda700c8463dae6241a61481f973683692ddcb59a5eeb7"
+	// Golang supplies the Go toolchain (1.27.5 at pin time).
+	Golang = "golang:trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c"
+	// Rust supplies the Rust toolchain (1.100.1 at pin time).
+	Rust = "rust:slim-trixie@sha256:996ea1f6b13cbc7c6af06cca5e109a178aadc9717bfcd58ca64240f9bbc15e7c"
+	// Dotnet supplies the .NET SDK (10.0.405 at pin time). Only its portable SDK tree is copied into
+	// the agent image, so it comes from Ubuntu: Microsoft publishes no trixie image for .NET 10, and
+	// scripts/update-pins.sh proves the copy builds and runs an app on the Debian base.
+	Dotnet = "mcr.microsoft.com/dotnet/sdk:10.0-noble@sha256:75e4e163eab3277548a21815b44d3ac4aef3ecfd86150ab7543ba9074555dc2e"
 )
 
 // All lists every pinned image, for validation and for the update script.

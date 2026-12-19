@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/middle-systems/kennel/internal/config"
 	"github.com/middle-systems/kennel/internal/gen"
@@ -20,14 +21,19 @@ type MCPServer struct {
 	Remote string   `json:"remote,omitempty"` // remote: the one endpoint kennel's proxy dials
 	Reach  []string `json:"reach"`            // local: "name:port -> target", empty means nothing
 	Auth   string   `json:"auth,omitempty"`   // "Authorization from secret bridge_token"
+	TLS    string   `json:"tls,omitempty"`    // "mutual TLS (client cert bridge_agent_cert), server name printer"
+	Routes []string `json:"routes,omitempty"` // "PUT /agent/files/* (up to 150m)"
 	Tools  string   `json:"tools"`            // human summary of the tool filter
 }
 
 // MCPSummary describes the declared servers in config order.
 func MCPSummary(c *config.Config) []MCPServer {
 	var out []MCPServer
-	for _, s := range c.MCP.Servers {
+	for _, s := range c.Servers() {
 		m := MCPServer{Name: s.Name, URL: s.URL(), Mode: "local", Image: s.Image, Reach: []string{}, Tools: "all tools"}
+		if s.Builtin == config.BrowserName {
+			m.Mode, m.Image = "browser", "built by kennel (decisions/0015)"
+		}
 		if s.IsRemote() {
 			m.Mode, m.Image, m.Remote = "remote", "", s.Remote
 		}
@@ -40,6 +46,30 @@ func MCPSummary(c *config.Config) []MCPServer {
 		}
 		if s.Auth != nil {
 			m.Auth = fmt.Sprintf("%s header from secret %s", s.Auth.Header, s.Auth.Secret)
+		}
+		for _, r := range s.Routes {
+			p := r.Path
+			if strings.HasSuffix(p, "/") {
+				p += "*"
+			}
+			limit := r.MaxBody
+			if limit == "" {
+				limit = "4m"
+			}
+			m.Routes = append(m.Routes, fmt.Sprintf("%s %s (bodies up to %s)", strings.Join(r.Methods, ","), p, limit))
+		}
+		if t := s.TLS; t != nil {
+			parts := []string{}
+			if t.ClientCert != "" {
+				parts = append(parts, "mutual TLS (client certificate from secret "+t.ClientCert+")")
+			}
+			if t.CA != "" {
+				parts = append(parts, "server verified with CA from secret "+t.CA)
+			}
+			if t.ServerName != "" {
+				parts = append(parts, "as \""+t.ServerName+"\"")
+			}
+			m.TLS = strings.Join(parts, ", ")
 		}
 		switch {
 		case len(s.Tools.Allow) > 0 && len(s.Tools.Deny) > 0:
@@ -76,10 +106,10 @@ func (r *Result) writeMCPState(root, stateDir string, cfg *config.Config, uid, g
 
 	// Stale servers: a directory under state/mcp that is neither declared nor the agent's.
 	keep := map[string]bool{}
-	for _, s := range cfg.MCP.Servers {
+	for _, s := range cfg.Servers() {
 		keep[s.Name] = true
 	}
-	if len(cfg.MCP.Servers) > 0 {
+	if len(cfg.Servers()) > 0 {
 		keep["agent"] = true
 	}
 	mcpDir := filepath.Join(stateDir, "mcp")
@@ -106,7 +136,7 @@ func (r *Result) writeMCPState(root, stateDir string, cfg *config.Config, uid, g
 		}
 		r.Notes = append(r.Notes, fmt.Sprintf("MCP server %q is no longer declared: its configuration was removed (its audit logs are kept in its Docker volume)", n))
 	}
-	if len(cfg.MCP.Servers) > 0 && cfg.Agent.Preset != "claude" {
+	if len(cfg.Servers()) > 0 && cfg.Agent.Preset != "claude" {
 		r.Warnings = append(r.Warnings, fmt.Sprintf("mcp.servers: agent.preset is %q, so kennel does not pass the MCP servers to the agent; point your agent at %s (read-only in the container)", cfg.Agent.Preset, gen.MCPClientFile))
 	}
 	return nil

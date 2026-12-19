@@ -15,6 +15,11 @@ import (
 	"github.com/middle-systems/kennel/internal/proxy"
 )
 
+// HostDockerInternal is Docker's name for the machine running Docker. A remote MCP server on that
+// machine can be declared with it instead of a LAN address that differs per person and per DHCP
+// lease; kennel gives that server's proxy, and nothing else, the name on every engine.
+const HostDockerInternal = "host.docker.internal"
+
 // MCP limits and defaults (ADR 0011).
 const (
 	MaxMCPServers       = 8
@@ -31,7 +36,7 @@ var (
 	mcpNameRe   = regexp.MustCompile(`^[a-z][a-z0-9-]{0,30}$`)
 	mcpToolRe   = regexp.MustCompile(`^[A-Za-z0-9_.:/-]{1,128}$`)
 	headerRe    = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
-	reservedMCP = map[string]bool{"agent": true, "gateway": true, "localhost": true}
+	reservedMCP = map[string]bool{"agent": true, "gateway": true, "localhost": true, BrowserName: true}
 )
 
 // EndpointPath is the path the agent uses: Path (default /mcp) for a local server, the remote
@@ -133,6 +138,7 @@ func (c *Config) validateMCP(bad func(key, format string, args ...any)) {
 			c.validateMCPLocal(key, s, bad)
 		}
 		c.validateMCPSecrets(key, s, bad)
+		c.validateMCPRoutes(key, s, bad)
 		if n := len(s.Tools.Allow) + len(s.Tools.Deny); n > MaxMCPTools {
 			bad(key+".tools", "at most %d tool names", MaxMCPTools)
 		}
@@ -170,8 +176,8 @@ func (c *Config) validateMCPLocal(key string, s MCPServer, bad func(key, format 
 	if s.Path != "" && !validURLPath(s.Path) {
 		bad(key+".path", "%q must start with '/' and contain no query, fragment, spaces or '..'", s.Path)
 	}
-	if s.CAFile != "" || s.Auth != nil {
-		bad(key, "ca_file and auth apply to remote servers only (a local server gets its secrets as files)")
+	if s.CAFile != "" || s.Auth != nil || s.TLS != nil {
+		bad(key, "ca_file, auth and tls apply to remote servers only (a local server gets its secrets as files)")
 	}
 	if s.Memory != "" {
 		checkMemFn(bad, key+".memory", s.Memory, 32<<20)
@@ -257,11 +263,33 @@ func (c *Config) validateMCPRemote(key string, s MCPServer, bad func(key, format
 	if reason := hardBlocked(u.Hostname()); reason != "" {
 		bad(key+".remote", "%q is a %s address, which is never reachable", u.Hostname(), reason)
 	}
+	tlsCA := s.TLS != nil && s.TLS.CA != ""
 	switch {
-	case u.Scheme == "https" && s.CAFile == "":
-		bad(key+".ca_file", "is required for an https remote (kennel's image carries no CA bundle)")
-	case u.Scheme == "http" && s.CAFile != "":
-		bad(key+".ca_file", "only applies to an https remote")
+	case u.Scheme == "https" && s.CAFile == "" && !tlsCA:
+		bad(key+".tls.ca", "is required for an https remote (or ca_file): kennel's image carries no CA bundle")
+	case s.CAFile != "" && tlsCA:
+		bad(key+".tls.ca", "set tls.ca or ca_file, not both")
+	case u.Scheme == "http" && (s.CAFile != "" || s.TLS != nil):
+		bad(key+".tls", "ca_file and tls apply to an https remote only")
+	}
+	// Secrets a remote server may declare: the auth header's and the TLS files.
+	used := map[string]bool{}
+	if t := s.TLS; t != nil {
+		if (t.ClientCert == "") != (t.ClientKey == "") {
+			bad(key+".tls", "client_cert and client_key go together")
+		}
+		for _, f := range []struct{ field, name string }{{"ca", t.CA}, {"client_cert", t.ClientCert}, {"client_key", t.ClientKey}} {
+			if f.name == "" {
+				continue
+			}
+			used[f.name] = true
+			if !hasSecret(s, f.name) {
+				bad(key+".tls."+f.field, "%q is not one of this server's secrets", f.name)
+			}
+		}
+		if t.ServerName != "" && !hostnameRe.MatchString(t.ServerName) {
+			bad(key+".tls.server_name", "%q is not a valid host name", t.ServerName)
+		}
 	}
 	if s.CAFile != "" && !hostAbsPath(s.CAFile) {
 		bad(key+".ca_file", "%q must be absolute or start with ~/", s.CAFile)
@@ -273,17 +301,14 @@ func (c *Config) validateMCPRemote(key string, s MCPServer, bad func(key, format
 		if len(a.Prefix) > 64 || strings.ContainsAny(a.Prefix, "\x00\n\r") {
 			bad(key+".auth.prefix", "must be at most 64 characters with no control characters")
 		}
-		found := false
-		for _, sec := range s.Secrets {
-			found = found || sec.Name == a.Secret
-		}
-		if !found {
+		used[a.Secret] = true
+		if !hasSecret(s, a.Secret) {
 			bad(key+".auth.secret", "%q is not one of this server's secrets", a.Secret)
 		}
 	}
 	for j, sec := range s.Secrets {
-		if s.Auth == nil || sec.Name != s.Auth.Secret {
-			bad(fmt.Sprintf("%s.secrets[%d]", key, j), "%q is unused: a remote server's secrets are only for auth", sec.Name)
+		if !used[sec.Name] {
+			bad(fmt.Sprintf("%s.secrets[%d]", key, j), "%q is unused: a remote server's secrets are only for auth and tls", sec.Name)
 		}
 		if sec.PathEnv != "" {
 			bad(fmt.Sprintf("%s.secrets[%d].path_env", key, j), "applies to local servers only")
@@ -444,5 +469,75 @@ func (c *Config) MCPServerIDs() map[string][2]int {
 			out[n] = [2]int{uid, gid}
 		}
 	}
+	if c.Browser != nil {
+		out[BrowserName] = [2]int{BrowserUID, BrowserUID}
+	}
 	return out
+}
+
+// hostnameRe is a DNS name (labels of letters, digits and hyphens).
+var hostnameRe = regexp.MustCompile(`^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
+
+func hasSecret(s MCPServer, name string) bool {
+	for _, sec := range s.Secrets {
+		if sec.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// MaxMCPRoutes bounds a server's routes; MaxMCPRouteBody bounds one route's request body.
+const (
+	MaxMCPRoutes    = 8
+	MaxMCPRouteBody = int64(4) << 30
+)
+
+var mcpRouteMethods = map[string]bool{"GET": true, "HEAD": true, "PUT": true, "POST": true, "DELETE": true}
+
+// RouteMaxBody is a route's body limit in bytes (0: the proxy's default).
+func (r MCPRoute) RouteMaxBody() int64 {
+	if r.MaxBody == "" {
+		return 0
+	}
+	n, _ := ParseMemory(r.MaxBody)
+	return n
+}
+
+func (c *Config) validateMCPRoutes(key string, s MCPServer, bad func(key, format string, args ...any)) {
+	if len(s.Routes) > MaxMCPRoutes {
+		bad(key+".routes", "at most %d routes", MaxMCPRoutes)
+	}
+	endpoint := s.EndpointPath()
+	seen := map[string]bool{}
+	for j, r := range s.Routes {
+		rk := fmt.Sprintf("%s.routes[%d]", key, j)
+		switch {
+		case !validURLPath(r.Path) || r.Path == "/":
+			bad(rk+".path", "%q must start with '/', not be '/', and contain no query, fragment, spaces or '..' (end it with '/' for a prefix)", r.Path)
+		case r.Path == endpoint || strings.HasPrefix(endpoint, r.Path) && strings.HasSuffix(r.Path, "/") || strings.HasPrefix(r.Path, endpoint+"/"):
+			// A route must never reach the MCP endpoint: that would bypass the tool filter.
+			bad(rk+".path", "%q covers the MCP path %q", r.Path, endpoint)
+		case seen[r.Path]:
+			bad(rk+".path", "%q is declared twice", r.Path)
+		}
+		seen[r.Path] = true
+		if len(r.Methods) == 0 {
+			bad(rk+".methods", "must list at least one method")
+		}
+		for _, m := range r.Methods {
+			if !mcpRouteMethods[m] {
+				bad(rk+".methods", "%q is not one of GET, HEAD, PUT, POST, DELETE (uppercase)", m)
+			}
+		}
+		if r.MaxBody != "" {
+			n, err := ParseMemory(r.MaxBody)
+			switch {
+			case err != nil:
+				bad(rk+".max_body", "%v", err)
+			case n > MaxMCPRouteBody:
+				bad(rk+".max_body", "%s is above the limit of 4g", r.MaxBody)
+			}
+		}
+	}
 }

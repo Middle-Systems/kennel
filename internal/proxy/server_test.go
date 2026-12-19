@@ -319,17 +319,21 @@ func TestPipelinedHelloIsNotLost(t *testing.T) {
 	_ = br
 }
 
-func TestDeniedHostGetsActionableMessage(t *testing.T) {
+func TestDeniedHostIsExplainedWithoutAWayAround(t *testing.T) {
 	e := newEnv(t, basePolicy)
 	_, resp, _ := e.connect("evil.example.org:443")
 	b := body(t, resp)
 	if resp.StatusCode != 403 || resp.Header.Get("X-Kennel-Reason") != policy.ReasonDefaultDeny {
 		t.Fatalf("status %d reason %q", resp.StatusCode, resp.Header.Get("X-Kennel-Reason"))
 	}
-	for _, want := range []string{"evil.example.org:443", "not in the allowlist", "kennel allow evil.example.org", "--save"} {
+	for _, want := range []string{"evil.example.org:443", "not in this sandbox's allowlist", "not an error to work around", "tell the user"} {
 		if !strings.Contains(b, want) {
 			t.Errorf("message missing %q:\n%s", want, b)
 		}
+	}
+	// The agent reads this; a command that widens the sandbox would be pasted to the user (ADR 0015).
+	if strings.Contains(b, "kennel allow") {
+		t.Errorf("the refusal hands the agent the command that widens the sandbox:\n%s", b)
 	}
 	rec := e.audit.wait(t, isDecision("deny", "evil.example.org"))
 	if rec.Reason != policy.ReasonDefaultDeny || rec.Port != 443 {
@@ -358,7 +362,7 @@ func TestPortNotAllowed(t *testing.T) {
 	e := newEnv(t, basePolicy)
 	_, resp, _ := e.connect("registry.example.com:22")
 	b := body(t, resp)
-	if resp.StatusCode != 403 || !strings.Contains(b, "--port 22") {
+	if resp.StatusCode != 403 || !strings.Contains(b, "not on port 22") || strings.Contains(b, "kennel allow") {
 		t.Fatalf("status %d: %s", resp.StatusCode, b)
 	}
 	c, resp, _ := e.connect("ports.example.com:8443")

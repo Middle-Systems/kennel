@@ -1,6 +1,8 @@
 package gen
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path"
@@ -113,6 +115,15 @@ type OverrideInputs struct {
 	// MCPClientDir is the host directory holding the agent's MCP client configuration, as a
 	// compose expression; empty when no MCP servers are declared.
 	MCPClientDir string
+	// AgentStatusDir is the host directory holding status.json for kennel-status, as a compose
+	// expression (decisions/0013).
+	AgentStatusDir string
+	// ClaudeManagedDir is the host directory holding Claude Code's managed settings, as a compose
+	// expression; empty when the agent is not Claude Code (decisions/0015).
+	ClaudeManagedDir string
+	// GitName and GitEmail are the agent's git identity, resolved by the caller (config, else the
+	// host's own git config); empty leaves git unconfigured in the agent.
+	GitName, GitEmail string
 }
 
 // Override renders compose.override.yaml.
@@ -120,12 +131,17 @@ func Override(in OverrideInputs) (File, error) {
 	c := in.Config
 	var secrets []SecretMount
 	names := make([]string, 0, len(c.Secrets))
+	optional := map[string]bool{}
 	for _, s := range c.Secrets {
 		names = append(names, s.Name)
+		optional[s.Name] = s.Optional
 	}
 	sort.Strings(names)
 	for _, n := range names {
 		src, ok := in.SecretSources[n]
+		if !ok && optional[n] {
+			continue // an optional secret this person does not have
+		}
 		if !ok {
 			return File{}, fmt.Errorf("secret %q has no resolved source file", n)
 		}
@@ -133,14 +149,24 @@ func Override(in OverrideInputs) (File, error) {
 	}
 	bind := c.Workspace.Mode == "bind"
 	view := struct {
-		Mounts    []Mount
-		Secrets   []SecretMount
-		HideState bool
-		StateRel  string
-		MCPClient string
-		MCPMounts []MCPServiceMounts
-	}{Secrets: secrets, HideState: bind, StateRel: StateDirRel}
-	if len(c.MCP.Servers) > 0 {
+		Mounts        []Mount
+		Secrets       []SecretMount
+		HideState     bool
+		StateRel      string
+		MCPClient     string
+		MCPMounts     []MCPServiceMounts
+		AgentStatus   string
+		ClaudeManaged string
+		ConfigHashes  []KV
+		GitEnv        []KV
+	}{Secrets: secrets, HideState: bind, StateRel: StateDirRel, AgentStatus: in.AgentStatusDir, ClaudeManaged: in.ClaudeManagedDir}
+	hashes, err := mcpConfigHashes(c)
+	if err != nil {
+		return File{}, err
+	}
+	view.ConfigHashes = hashes
+	view.GitEnv = GitEnv(in.GitName, in.GitEmail)
+	if len(c.Servers()) > 0 {
 		mounts, err := mcpMounts(c, in.MCPSources)
 		if err != nil {
 			return File{}, err
@@ -158,6 +184,43 @@ func Override(in OverrideInputs) (File, error) {
 	return File{Path: StateDirRel + "/compose.override.yaml", Content: []byte(Stamp("#", body)), Mode: 0o644, Kind: Generated}, nil
 }
 
+// GitEnv is the agent's git identity. It is per person, so it lives in the per-session override,
+// never in compose.yaml, which is committed and shared.
+func GitEnv(name, email string) []KV {
+	env := map[string]string{}
+	if name != "" {
+		env["GIT_AUTHOR_NAME"], env["GIT_COMMITTER_NAME"] = name, name
+	}
+	if email != "" {
+		env["GIT_AUTHOR_EMAIL"], env["GIT_COMMITTER_EMAIL"] = email, email
+	}
+	return sortedKV(env)
+}
+
+// mcpConfigHashes labels each MCP proxy and egress forwarder with a hash of the config file it reads.
+// They read it only at start, and `compose up` recreates a container only when its definition
+// changes, so without this a changed proxy.json (a new remote address, say) was never applied to a
+// running sandbox. The label puts the file's content into the definition.
+func mcpConfigHashes(c *config.Config) ([]KV, error) {
+	files, err := MCPStateFiles(c)
+	if err != nil {
+		return nil, err
+	}
+	m := map[string]string{}
+	for _, f := range files {
+		dir, name := path.Split(f.Path)
+		server := path.Base(dir)
+		sum := sha256.Sum256(f.Content)
+		switch name {
+		case "proxy.json":
+			m["mcpproxy-"+server] = hex.EncodeToString(sum[:])[:16]
+		case "egress.json":
+			m["mcpegress-"+server] = hex.EncodeToString(sum[:])[:16]
+		}
+	}
+	return sortedKV(m), nil
+}
+
 // ComposePath renders a host path the way `docker compose` wants it in an env file. Docker Desktop
 // accepts `C:/Users/me/proj` on Windows but not backslashes (they are escapes in the env-file
 // syntax), so drive-letter and UNC paths get forward slashes whichever OS is generating them; a
@@ -172,10 +235,15 @@ func ComposePath(p string) string {
 // EnvFile renders compose.env, the variables `docker compose --env-file` needs. Values are
 // single-quoted so compose does not interpolate `$` or split on spaces. gatewayImage should be a
 // digest reference in a release build.
-func EnvFile(uid, gid int, workspaceAbs, stateAbs, gatewayImage string, cpus float64) (File, error) {
+func EnvFile(uid, gid int, workspaceAbs, stateAbs, gatewayImage string, cpus float64, kennelBuild, agentImage string) (File, error) {
 	for _, v := range []string{workspaceAbs, stateAbs, gatewayImage} {
 		if strings.ContainsAny(v, "'\n\r\x00") {
 			return File{}, fmt.Errorf("value %q contains a quote or control character, which cannot be written to an env file safely", v)
+		}
+	}
+	for _, v := range []string{kennelBuild, agentImage} {
+		if strings.ContainsAny(v, "'\n\r\x00$ ") {
+			return File{}, fmt.Errorf("value %q cannot be written to an env file safely", v)
 		}
 	}
 	lines := []string{
@@ -185,6 +253,7 @@ func EnvFile(uid, gid int, workspaceAbs, stateAbs, gatewayImage string, cpus flo
 		fmt.Sprintf("KENNEL_UID=%d", uid),
 		"KENNEL_WORKSPACE='" + ComposePath(workspaceAbs) + "'",
 	}
+	lines = append(lines, "KENNEL_BUILD="+kennelBuild, "KENNEL_AGENT_IMAGE="+agentImage) // what a started agent records (decisions/0013)
 	if cpus > 0 {
 		// Docker refuses to create a container whose CPU limit exceeds the engine's CPUs, so a
 		// limit above that is clamped here (and reported by prepare) rather than failing `up`.

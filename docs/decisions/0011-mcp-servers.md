@@ -58,7 +58,8 @@ agent --sandbox--> mcpproxy-NAME --egress--> the one declared remote endpoint   
 - **Client configuration is not the boundary, so it is not `.mcp.json`.** kennel does not write
   the repository's `.mcp.json` (a user-owned, committed file: ADR 0006, and in volume mode it is
   writable by the agent anyway). It writes `.kennel/state/mcp/agent/mcp.json`, mounted read-only
-  at `/etc/kennel/mcp/mcp.json`, and `kennel run` passes it to Claude Code with `--mcp-config`,
+  at `/etc/kennel/mcp/mcp.json`, and Claude Code is started with it (`--mcp-config`; since ADR 0013 by
+  the `claude` wrapper in the image, so for every launch path, not only `kennel run`),
   which adds to the project's own servers. A rewritten client config could only point at things
   already on the sandbox network.
 - **Secrets are files, staged for the reader.** kennel never reads a secret on the host, and cannot
@@ -104,3 +105,26 @@ Engine and item 3 are still to run.
   only by its versioned JSON documents, depending on kennel only for the address guard and the
   audit writer. Extract when the config has been stable in real use, a second consumer exists, and
   no existing project covers it.
+
+## Addendum (2026-12-15): mutual TLS to remote servers
+
+A remote `https` server can require a client certificate. `tls: {ca, client_cert, client_key,
+server_name}` names secrets of that server; they are staged for kennel's proxy like the auth secret,
+the proxy presents the certificate and verifies the server against the CA (as `server_name` when the
+server is reached by an address its certificate does not name). The client key therefore lives only
+in the proxy: better than a client certificate in the agent's environment, which the agent could read.
+Tests: `TestProxyMutualTLS` (accepted with the right certificate; refused without one, with one from
+another CA, and without `server_name` against an IP), `TestMCPRemoteMutualTLSIsValid`,
+`TestMCPStateFilesMutualTLS`.
+
+## Addendum (2026-12-15): declared extra routes
+
+A server can need data that does not fit in a JSON-RPC call (uploading a 100 MB G-code file: the
+model would have to carry it in its context). `routes: [{path, methods, max_body}]` lets the proxy
+forward exactly those paths to the same upstream, over the same TLS client and with the same auth
+header. Not "all paths": that would turn the proxy into a general tunnel past the tool filter and
+the per-call audit. Requests are matched only on clean, unencoded paths; bodies are streamed and
+bounded; each request is audited (method, path, bytes, status, duration; never content); a route may
+never cover the MCP path; `prepare` lists routes as outside the tool filter. Tests:
+`TestRouteForwardsUploadsStreamedWithAuthAndAudit`, `TestRouteRefusesWhatIsNotDeclared` (ten
+traversal and prefix variants over raw HTTP), `TestRouteConfigValidation`, `TestMCPRoutesValid`.

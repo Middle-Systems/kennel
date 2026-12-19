@@ -408,9 +408,6 @@ func (p *Plan) addWarnings(root string, res *detect.Result) {
 			p.Warnings = append(p.Warnings, fmt.Sprintf("agent.version %s has no kennel integrity pin: the image installs it trusting the npm registry's metadata (pinned: %s)", c.Agent.Version, pins.ClaudeCodeVersion))
 		}
 	}
-	if c.Workspace.Mode == "volume" {
-		p.Warnings = append(p.Warnings, "workspace.mode: volume needs seeding and `kennel fetch`, which arrive in M5; use \"bind\" until then")
-	}
 	for _, s := range res.Stacks {
 		if s.Name == "go" && s.Version != "" && goNewer(s.Version, pins.GoVersion) {
 			p.Warnings = append(p.Warnings, fmt.Sprintf("%s/go.mod asks for Go %s but the image has Go %s; GOTOOLCHAIN=local stops it downloading a newer one (refresh the pins)", s.Dir, s.Version, pins.GoVersion))

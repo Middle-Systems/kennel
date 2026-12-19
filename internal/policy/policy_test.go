@@ -267,6 +267,30 @@ func TestExactHostsOnUserContentDomainsAreAllowed(t *testing.T) {
 	mustCompile(t, "version: 1\nrules:\n  - host: mybucket.s3.amazonaws.com\n  - host: raw.githubusercontent.com\n")
 }
 
+func TestHostsThatReceiveDataAreFlagged(t *testing.T) {
+	// A warning, not an error: the user may need one, but must see what it grants (ADR 0015).
+	p := mustParse(t, "version: 1\nrules:\n  - host: github.com\n  - host: \"*.webhook.site\"\n  - host: codeload.github.com\n  - host: notgithub.com\n  - host: \"*.github.com\"\n")
+	exp, err := Expand(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flagged := map[string]bool{}
+	for _, f := range Lint(exp) {
+		if f.Code == "receives-data" {
+			if f.Level != LevelWarn {
+				t.Errorf("%s: level %s", f.Host, f.Level)
+			}
+			flagged[f.Host] = true
+		}
+	}
+	for host, want := range map[string]bool{"github.com": true, "*.webhook.site": true, "codeload.github.com": false, "notgithub.com": false, "*.github.com": true} {
+		if flagged[host] != want {
+			t.Errorf("%s flagged = %v, want %v", host, flagged[host], want)
+		}
+	}
+	mustCompile(t, "version: 1\nrules:\n  - host: github.com\n")
+}
+
 func TestLintFindings(t *testing.T) {
 	p := mustParse(t, `
 version: 1
@@ -440,9 +464,14 @@ func TestPresets(t *testing.T) {
 		if len(p.Rules) == 0 {
 			t.Errorf("preset %s has no rules", name)
 		}
-		// Presets pass the wildcard linter with no errors or warnings, and are exact-host only.
+		// Presets pass the linter with no errors or warnings, and are exact-host only. The one exception
+		// is a preset whose whole point is a host that receives data: it must carry that warning to
+		// whoever enables it (ADR 0015).
 		exp, _ := Expand(&Policy{Version: 1, Presets: []string{name}})
 		for _, f := range Lint(exp) {
+			if name == "github" && f.Code == "receives-data" {
+				continue
+			}
 			if f.Level != LevelInfo {
 				t.Errorf("preset %s: %s", name, f)
 			}

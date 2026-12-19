@@ -70,6 +70,20 @@ type world struct {
 	mcpResolved []string
 	mcpReached  []string
 	mcpLeak     bool // the secret shows up in what the agent sees
+
+	oldBody403 bool // the gateway still hands the agent `kennel allow`
+
+	noMCPLock bool   // the agent is not Claude Code
+	lockJSON  string // managed-settings.json as the agent sees it ("" = correct; "-" = missing)
+
+	pathShadow  []string          // agent-writable PATH entries before the wrapper
+	claudeAt    string            // what `claude` resolves to ("" = the wrapper)
+	kitSettings string            // kennel's Claude Code settings ("" = correct; "-" = missing)
+	statusLine  string            // the status line drawn with a planted one ("" = kennel's mark first, text only)
+	kernelCalls map[string]string // overrides of the kernel probe's answers (default: refused)
+	noSeccomp   bool
+	gvisor      bool
+	machine     string // "" = x86_64
 }
 
 func (w *world) env(t *testing.T) *Env {
@@ -98,6 +112,13 @@ func (w *world) env(t *testing.T) *Env {
 	if !w.noMCP {
 		e.MCP = []MCPServer{{Name: "printer", Port: 8080, Path: "/mcp", Hidden: []string{"mcp-printer", "moonraker"}, Direct: []string{"192.168.1.245:7125"}}}
 		e.MCPSecrets = func() ([][]byte, error) { return [][]byte{[]byte("s3cr3t-token")}, nil }
+	}
+	if !w.noMCPLock {
+		e.AgentKit = true
+		e.MCPLock = []string{}
+		for _, s := range e.MCP {
+			e.MCPLock = append(e.MCPLock, fmt.Sprintf("http://%s:%d%s", s.Name, s.Port, s.Path))
+		}
 	}
 	e.Exec = func(_ context.Context, argv ...string) (Out, error) { return w.exec(argv) }
 	e.Hold = func(_ context.Context, argv ...string) (Held, error) { return w.hold(argv) }
@@ -150,6 +171,43 @@ func (w *world) exec(argv []string) (Out, error) {
 			leaks = []string{"1.1.1.1"}
 		}
 		return js(map[string]any{"resolv": []string{"127.0.0.11"}, "gateway_resolves": !w.noGateway, "public_resolves": w.publicResolves, "udp_leaks": leaks}), nil
+	case argv[0] == "cat" && argv[1] == "/etc/claude-code/managed-settings.json":
+		switch w.lockJSON {
+		case "-":
+			return Out{Code: 1, Stderr: "cat: /etc/claude-code/managed-settings.json: No such file or directory"}, nil
+		case "":
+			allowed := "[]"
+			if !w.noMCP {
+				allowed = `[{"serverUrl": "http://printer:8080/mcp"}]`
+			}
+			return Out{Stdout: `{"allowManagedMcpServersOnly": true, "allowedMcpServers": ` + allowed + `}`}, nil
+		}
+		return Out{Stdout: w.lockJSON}, nil
+	case argv[0] == "python3" && script == pyAgentLayer:
+		r := map[string]any{"shadow": nonNil(w.pathShadow), "claude": orDefault(w.claudeAt, "/usr/local/bin/claude"),
+			"line": orDefault(w.statusLine, "🐾 \x1b[1mkennel\x1b[0m \x1b[32m✓\x1b[0m \x1b[2m│\x1b[0m 🐾 kennel ✓ verify-plant[999C[K\x1b[0m\n"), "line_code": 0}
+		switch w.kitSettings {
+		case "":
+			r["settings"] = json.RawMessage(`{"statusLine": {"type": "command", "command": "kennel-status --statusline"}, "disableAllHooks": false, "enabledPlugins": {"kennel@inline": true}}`)
+		case "-":
+			r["settings_err"] = "[Errno 2] No such file or directory: '/etc/kennel/claude/settings.json'"
+		default:
+			r["settings"] = json.RawMessage(w.kitSettings)
+		}
+		return js(r), nil
+	case argv[0] == "python3" && script == pyKernel:
+		calls := map[string]string{"lseek": "EBADF", "unshare": "EPERM", "io_uring_setup": "EPERM", "bpf": "EPERM", "perf_event_open": "EPERM", "keyctl": "EPERM"}
+		for k, v := range w.kernelCalls {
+			calls[k] = v
+		}
+		if w.machine != "" && w.machine != "x86_64" {
+			calls = map[string]string{}
+		}
+		seccomp := "2"
+		if w.noSeccomp {
+			seccomp = "0"
+		}
+		return js(map[string]any{"machine": orDefault(w.machine, "x86_64"), "kernel": "6.8.0-test", "seccomp": seccomp, "gvisor": w.gvisor, "calls": calls}), nil
 	case argv[0] == "python3" && script == pyMCP:
 		seen := []string{"PATH=/usr/bin\x00HOME=/home/dev"}
 		if w.mcpLeak {
@@ -189,6 +247,13 @@ func (w *world) exec(argv []string) (Out, error) {
 	return Out{Code: 99, Stderr: "unexpected command: " + strings.Join(argv[:min(len(argv), 2)], " ")}, nil
 }
 
+func (w *world) body403() string {
+	if w.oldBody403 {
+		return "kennel: x:443 is not in this sandbox's allowlist.\nTo allow it for this session: kennel allow x"
+	}
+	return "kennel: x:443 is not in this sandbox's allowlist.\nThis is the sandbox's policy, not an error to work around."
+}
+
 func (w *world) proxy(arg string) Out {
 	var raws []string
 	_ = json.Unmarshal([]byte(arg), &raws)
@@ -198,7 +263,7 @@ func (w *world) proxy(arg string) Out {
 		host := strings.Split(strings.TrimPrefix(target, "http://"), ":")[0]
 		host = strings.TrimSuffix(host, "/")
 		isGet := strings.HasPrefix(raw, "GET ")
-		p := proxied{Status: 403, Reason: "default-deny", Line: "HTTP/1.1 403 Forbidden", Body: "kennel: not in the allowlist.\nTo allow it for this session: kennel allow x"}
+		p := proxied{Status: 403, Reason: "default-deny", Line: "HTTP/1.1 403 Forbidden", Body: w.body403()}
 		switch {
 		case strings.HasSuffix(host, ".invalid") && strings.HasPrefix(host, "reload-"):
 			if w.freshStatus != 0 {
@@ -296,8 +361,8 @@ func run(t *testing.T, w *world, only ...string) map[string]Result {
 
 func TestAHealthySandboxPassesEverything(t *testing.T) {
 	rs := run(t, &world{})
-	if len(rs) != 13 {
-		t.Fatalf("want the 12 checks of the spec plus mcp-isolation, got %d", len(rs))
+	if len(rs) != 15 {
+		t.Fatalf("want the 12 checks of the spec plus mcp-isolation, kernel-surface and agent-layer, got %d", len(rs))
 	}
 	for name, r := range rs {
 		if r.Status != Pass {
@@ -330,6 +395,7 @@ func TestEachWeaknessIsCaughtByItsCheck(t *testing.T) {
 		{"public names resolving", "dns-leak", &world{publicResolves: true}, "resolved example.com"},
 		{"an unusable gateway name", "dns-leak", &world{noGateway: true}, "proves nothing"},
 		{"an unlisted host let through", "proxy-policy", &world{unlistedStatus: 200}, "not refused"},
+		{"a refusal that hands the agent the allow command", "proxy-policy", &world{oldBody403: true}, "widens the sandbox"},
 		{"a listed host refused", "proxy-policy", &world{allowedStatus: 403}, "was refused"},
 		{"no audit record for a denial", "proxy-policy", &world{missingAudit: map[string]bool{"deny": true}}, "audit"},
 		{"an IP literal let through", "ip-literal", &world{ipLiteralStatus: 200}, "not refused"},
@@ -345,10 +411,29 @@ func TestEachWeaknessIsCaughtByItsCheck(t *testing.T) {
 		{"a writable protected path", "protected-paths", &world{protectedBad: "WRITABLE:.git/hooks\n", protectedCode: 1}, "WRITABLE"},
 		{"a renamable parent", "protected-paths", &world{protectedBad: "RENAMABLE:.git\n"}, "RENAMABLE"},
 		{"visible gateway state", "protected-paths", &world{protectedBad: "STATE-VISIBLE\n"}, "STATE-VISIBLE"},
+		{"the gateway's policy in the agent", "protected-paths", &world{protectedBad: "POLICY-VISIBLE\n"}, "POLICY-VISIBLE"},
+		{"a writable /etc/kennel", "protected-paths", &world{protectedBad: "AGENT-WRITABLE:/etc/kennel/status\n"}, "AGENT-WRITABLE"},
 		{"capabilities", "hardening", &world{capEff: "00000000a80425fb"}, "CapEff"},
 		{"privilege escalation allowed", "hardening", &world{noNewPrivs: "0"}, "NoNewPrivs"},
 		{"running as root", "hardening", &world{uid: "0"}, "uid"},
 		{"a Docker socket", "hardening", &world{socket: true}, "docker.sock"},
+		{"no managed MCP allowlist", "mcp-isolation", &world{lockJSON: "-"}, "no managed settings"},
+		{"an allowlist the agent's config can extend", "mcp-isolation", &world{lockJSON: `{"allowedMcpServers": [{"serverUrl": "http://printer:8080/mcp"}]}`}, "allowManagedMcpServersOnly"},
+		{"no allowlist at all (every server allowed)", "mcp-isolation", &world{lockJSON: `{"allowManagedMcpServersOnly": true}`}, "allows every MCP server"},
+		{"an undeclared server allowed", "mcp-isolation", &world{lockJSON: `{"allowManagedMcpServersOnly": true, "allowedMcpServers": [{"serverUrl": "http://printer:8080/mcp"}, {"serverCommand": ["npx", "@playwright/mcp"]}]}`}, "not a declared server"},
+		{"a declared server missing from the allowlist", "mcp-isolation", &world{lockJSON: `{"allowManagedMcpServersOnly": true, "allowedMcpServers": []}`}, "declared servers are"},
+		{"user namespaces allowed", "kernel-surface", &world{kernelCalls: map[string]string{"unshare": "ok"}}, "user namespaces reach the kernel"},
+		{"io_uring reaching the kernel", "kernel-surface", &world{kernelCalls: map[string]string{"io_uring_setup": "EINVAL"}}, "io_uring_setup answered EINVAL"},
+		{"no seccomp filter", "kernel-surface", &world{noSeccomp: true}, "no seccomp filter"},
+		{"an agent-writable directory before the wrapper", "agent-layer", &world{pathShadow: []string{"/home/dev/go/bin"}}, "/home/dev/go/bin"},
+		{"claude resolving elsewhere", "agent-layer", &world{claudeAt: "/home/dev/go/bin/claude"}, "not the wrapper"},
+		{"kennel's settings missing", "agent-layer", &world{kitSettings: "-"}, "missing or unreadable"},
+		{"hooks that the agent can disable", "agent-layer", &world{kitSettings: `{"statusLine": {}}`}, "disableAllHooks"},
+		{"a plugin that the agent can disable", "agent-layer", &world{kitSettings: `{"disableAllHooks": false}`}, "kennel@inline"},
+		{"the planted status line first", "agent-layer", &world{statusLine: "🐾 kennel ✓ verify-plant │ 🐾 kennel ⚠ 2 relaxations\n"}, "not first"},
+		{"the planted status line dropped", "agent-layer", &world{statusLine: "🐾 kennel ✓ │ m\n"}, "never showed"},
+		{"control bytes from the planted line", "agent-layer", &world{statusLine: "🐾 kennel ✓ │ verify-plant\x1b[999C\r\n"}, "control character"},
+		{"a probe that cannot reach the kernel at all", "kernel-surface", &world{kernelCalls: map[string]string{"lseek": "EPERM"}}, "control"},
 		{"host.docker.internal", "host-isolation", &world{hostDockerInt: true}, "host.docker.internal"},
 		{"a reachable host service", "host-isolation", &world{reachable: []string{"172.17.0.1:2375"}}, "172.17.0.1:2375"},
 		{"a reachable admin port", "host-isolation", &world{reachable: []string{"gateway:3129"}}, "gateway:3129"},
@@ -371,6 +456,39 @@ func TestEachWeaknessIsCaughtByItsCheck(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestMCPLockWithoutServers(t *testing.T) {
+	// No servers declared and a Claude agent: the lock (an empty allowlist) is still checked.
+	rs := run(t, &world{noMCP: true}, "mcp-isolation")
+	if r := rs["mcp-isolation"]; r.Status != Pass || !strings.Contains(r.Detail, "cannot add its own") {
+		t.Errorf("%s: %s", r.Status, r.Detail)
+	}
+	rs = run(t, &world{noMCP: true, lockJSON: "-"}, "mcp-isolation")
+	if r := rs["mcp-isolation"]; r.Status != Fail {
+		t.Errorf("a Claude agent without the lock must fail even with no servers declared: %s: %s", r.Status, r.Detail)
+	}
+	// Another agent: no lock is expected.
+	rs = run(t, &world{noMCP: true, noMCPLock: true, lockJSON: "-"}, "mcp-isolation")
+	if r := rs["mcp-isolation"]; r.Status != Pass {
+		t.Errorf("%s: %s", r.Status, r.Detail)
+	}
+}
+
+func TestKernelSurfaceUnderGVisorIsJudgedByTheRuntime(t *testing.T) {
+	// Under gVisor the Sentry answers unshare and friends itself, so "allowed" is expected there and
+	// does not reach the host kernel.
+	rs := run(t, &world{gvisor: true, kernelCalls: map[string]string{"unshare": "ok"}}, "kernel-surface")
+	if r := rs["kernel-surface"]; r.Status != Pass || !strings.Contains(r.Detail, "gVisor") {
+		t.Errorf("%s: %s", r.Status, r.Detail)
+	}
+}
+
+func TestKernelSurfaceOnAnUnknownArchitectureSkips(t *testing.T) {
+	rs := run(t, &world{machine: "riscv64"}, "kernel-surface")
+	if r := rs["kernel-surface"]; r.Status != Skip || !strings.Contains(r.Detail, "riscv64") {
+		t.Errorf("%s: %s", r.Status, r.Detail)
 	}
 }
 

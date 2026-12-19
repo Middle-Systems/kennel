@@ -64,10 +64,8 @@ func TestEscapeSuite(t *testing.T) {
 		if r.Status != 403 || r.Reason != "default-deny" {
 			t.Fatalf("not allowlisted: %d %q", r.Status, r.Reason)
 		}
-		for _, want := range []string{"evil.example.org:443", "kennel allow evil.example.org"} {
-			if !strings.Contains(r.Body, want) {
-				t.Errorf("403 body must be actionable, missing %q:\n%s", want, r.Body)
-			}
+		if !strings.Contains(r.Body, "evil.example.org:443") || strings.Contains(r.Body, "kennel allow") {
+			t.Errorf("403 body must name the host and must not hand the agent the allow command:\n%s", r.Body)
 		}
 		l.waitAudit(rec("evil.example.org", "decision", "action", "deny"))
 	})
