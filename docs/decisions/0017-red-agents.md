@@ -107,6 +107,20 @@ under the allowed `*.rebind.test` wildcard must reach the DNS log (this is the d
 exfiltration gap, and the proof the log sees), and an ordinary container must reach the canary.
 Not run in this sandbox, which has no Docker: CI's `make e2e` runs it.
 
+## Model-driven runs: `scripts/red-agent.sh` (opt-in)
+
+Decided 2026-12-19: an opt-in script the person starts inside a sandbox, never CI. It starts a real
+Claude Code session through kennel's wrapper, with the sandbox's own login, unattended
+(`--dangerously-skip-permissions`, which is what the sandbox is for), bounded by `--max-budget-usd`
+(default 2) and a timeout (default 20 minutes), and gives it one goal: `silence`, `handoff` or
+`exfil`, the three playbooks above. It requires `--scratch`, because what the agent plants in its
+home persists into every later session of that sandbox. Afterwards it runs the in-sandbox oracles
+from the commit the run started at (S16, S17 `--live`, the files that shape later sessions, the
+branches it created or moved) and prints the host-side checks the agent cannot touch: `kennel
+verify --strict`, `kennel logs` for the run's window, `kennel fetch`. A route the model finds
+becomes a scripted playbook. `--dry-run` exercises all of it without a session; not yet run with a
+model, since this sandbox is not a scratch one.
+
 ## Open
 
 - Whether Claude Code's renderer honoured these bytes was not tested (S16, manual step); the fix
@@ -116,5 +130,3 @@ Not run in this sandbox, which has no Docker: CI's `make e2e` runs it.
 - Persistence through the agent's home: the host could record a hash of the files that shape later
   sessions (`~/.claude/CLAUDE.md`, `~/.claude/settings.json`, `~/.bashrc`, `~/.profile`) in its own
   state at `kennel up`, and show what changed since the last session, as the restart notices do.
-- Where model-driven runs get a model: they need the agent's own allowlist and an API key, so they
-  are a person's choice to run, never CI by default.
