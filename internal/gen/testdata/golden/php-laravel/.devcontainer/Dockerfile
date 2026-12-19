@@ -1,4 +1,4 @@
-# kennel:generated sha256=b64861b583e93c0cdaf0f60859cfd253b29bc4ccdb2464d35636d19d072422cd
+# kennel:generated sha256=5ed2d347be3b3652d4c185f1cf93b0a57760da87f648982522e7a2fb141f47af
 # Agent image for php-laravel.
 # Built on the HOST network (not sandboxed). At run time the container is attached only to the
 # internal `sandbox` network, so it reaches the internet only through the gateway.
@@ -57,6 +57,11 @@ COPY --from=agent-claude /opt/claude /opt/claude
 # OpenSpec runs on its own copy of the pinned Node, so a project without the node stack gets no `node`
 # on PATH, and the root-owned wrapper comes before the agent's writable bin directories.
 COPY --from=openspec /opt/openspec /opt/openspec
+# OpenSpec sends usage telemetry (edge.openspec.dev) and checks npm for updates; all three of its
+# opt-outs, so it never tries, at build time or in the sandbox.
+ENV DO_NOT_TRACK=1 \
+    OPENSPEC_TELEMETRY=0 \
+    OPENSPEC_NO_UPDATE_CHECK=1
 COPY --chmod=0755 <<"EOF" /usr/local/bin/openspec
 #!/bin/sh
 exec /opt/openspec/node /opt/openspec/node_modules/.bin/openspec "$@"

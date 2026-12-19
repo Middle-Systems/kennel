@@ -1,4 +1,4 @@
-# kennel:generated sha256=ee746f7174993fb541665d13ed0856a9c2aff44b1339ee830e563d6c37ba2455
+# kennel:generated sha256=6c26136bcec1b925c8bb0de7e2ef6972cc6ebe57c2acd8f17458bd04700848fc
 # Agent image for ruby-rails.
 # Built on the HOST network (not sandboxed). At run time the container is attached only to the
 # internal `sandbox` network, so it reaches the internet only through the gateway.
@@ -56,6 +56,11 @@ COPY --from=agent-claude /opt/claude /opt/claude
 # OpenSpec runs on its own copy of the pinned Node, so a project without the node stack gets no `node`
 # on PATH, and the root-owned wrapper comes before the agent's writable bin directories.
 COPY --from=openspec /opt/openspec /opt/openspec
+# OpenSpec sends usage telemetry (edge.openspec.dev) and checks npm for updates; all three of its
+# opt-outs, so it never tries, at build time or in the sandbox.
+ENV DO_NOT_TRACK=1 \
+    OPENSPEC_TELEMETRY=0 \
+    OPENSPEC_NO_UPDATE_CHECK=1
 COPY --chmod=0755 <<"EOF" /usr/local/bin/openspec
 #!/bin/sh
 exec /opt/openspec/node /opt/openspec/node_modules/.bin/openspec "$@"

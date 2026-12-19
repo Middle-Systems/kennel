@@ -1,4 +1,4 @@
-# kennel:generated sha256=2b2a2b0aaac00e2c1828fa311514ec55b249302e9ba98bd146e75664c94bad38
+# kennel:generated sha256=bde075b94fb5b7d519ccfe7e6fc56a7ca5d8583e184cde6d1f60c6580ea830a8
 # Agent image for rust-axum.
 # Built on the HOST network (not sandboxed). At run time the container is attached only to the
 # internal `sandbox` network, so it reaches the internet only through the gateway.
@@ -61,6 +61,11 @@ COPY --from=agent-claude /opt/claude /opt/claude
 # OpenSpec runs on its own copy of the pinned Node, so a project without the node stack gets no `node`
 # on PATH, and the root-owned wrapper comes before the agent's writable bin directories.
 COPY --from=openspec /opt/openspec /opt/openspec
+# OpenSpec sends usage telemetry (edge.openspec.dev) and checks npm for updates; all three of its
+# opt-outs, so it never tries, at build time or in the sandbox.
+ENV DO_NOT_TRACK=1 \
+    OPENSPEC_TELEMETRY=0 \
+    OPENSPEC_NO_UPDATE_CHECK=1
 COPY --chmod=0755 <<"EOF" /usr/local/bin/openspec
 #!/bin/sh
 exec /opt/openspec/node /opt/openspec/node_modules/.bin/openspec "$@"

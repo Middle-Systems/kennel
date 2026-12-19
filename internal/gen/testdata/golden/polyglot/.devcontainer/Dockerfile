@@ -1,4 +1,4 @@
-# kennel:generated sha256=995be2246c149049215333fe6028fda467121327abbcef88a175851c830844df
+# kennel:generated sha256=995aa21473473c55ea498ba5a3c2159a0efe6bba28d5e7159825c1d9a9ec3290
 # Agent image for polyglot.
 # Built on the HOST network (not sandboxed). At run time the container is attached only to the
 # internal `sandbox` network, so it reaches the internet only through the gateway.
@@ -68,6 +68,11 @@ COPY --from=agent-claude /opt/claude /opt/claude
 # OpenSpec runs on its own copy of the pinned Node, so a project without the node stack gets no `node`
 # on PATH, and the root-owned wrapper comes before the agent's writable bin directories.
 COPY --from=openspec /opt/openspec /opt/openspec
+# OpenSpec sends usage telemetry (edge.openspec.dev) and checks npm for updates; all three of its
+# opt-outs, so it never tries, at build time or in the sandbox.
+ENV DO_NOT_TRACK=1 \
+    OPENSPEC_TELEMETRY=0 \
+    OPENSPEC_NO_UPDATE_CHECK=1
 COPY --chmod=0755 <<"EOF" /usr/local/bin/openspec
 #!/bin/sh
 exec /opt/openspec/node /opt/openspec/node_modules/.bin/openspec "$@"
