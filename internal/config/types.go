@@ -45,8 +45,10 @@ type Config struct {
 	Secrets        []Secret `yaml:"secrets,omitempty" json:"secrets"`
 	Git            Git      `yaml:"git,omitempty" json:"git"`
 	// MCP declares MCP servers the agent may use, each in its own containers (ADR 0011).
-	MCP    MCP    `yaml:"mcp,omitempty" json:"mcp"`
-	Unsafe Unsafe `yaml:"unsafe,omitempty" json:"unsafe"`
+	MCP MCP `yaml:"mcp,omitempty" json:"mcp"`
+	// Browser is the browser capability (decisions/0015); nil when off.
+	Browser *Browser `yaml:"browser,omitempty" json:"browser,omitempty"`
+	Unsafe  Unsafe   `yaml:"unsafe,omitempty" json:"unsafe"`
 }
 
 // Agent configures the coding agent.
@@ -118,6 +120,9 @@ type Secret struct {
 	Name       string `yaml:"name" json:"name"`
 	SourceFile string `yaml:"source_file" json:"source_file"`
 	Env        string `yaml:"env,omitempty" json:"env"`
+	// Optional: given to the agent only if this person has SourceFile. A shared, committed config
+	// can declare a credential (visible to reviewers) that each person opts into by creating it.
+	Optional bool `yaml:"optional,omitempty" json:"optional"`
 }
 
 // MCP declares the MCP servers the agent may use (ADR 0011). The agent reaches each one only
@@ -155,12 +160,21 @@ type MCPServer struct {
 	CAFile string `yaml:"ca_file,omitempty" json:"ca_file"`
 	// Auth adds a header from a secret to every request kennel forwards to a remote server.
 	Auth *MCPAuth `yaml:"auth,omitempty" json:"auth,omitempty"`
+	// TLS configures an https remote: the CA that verifies it, a client certificate for mutual TLS,
+	// and the name its certificate carries. All three files are secrets of this server.
+	TLS *MCPTLS `yaml:"tls,omitempty" json:"tls,omitempty"`
 
 	// Secrets are mounted into this server's container (mode A) or into kennel's proxy for Auth
 	// (mode B). Never into the agent.
 	Secrets []MCPSecret `yaml:"secrets,omitempty" json:"secrets"`
 	// Tools restricts what the agent may list and call, enforced by kennel's proxy.
 	Tools MCPTools `yaml:"tools,omitempty" json:"tools"`
+	// Routes are extra HTTP endpoints of the server kennel's proxy forwards (uploads, say). Not MCP:
+	// the tool filter does not apply; every request is audited and its body bounded.
+	Routes []MCPRoute `yaml:"routes,omitempty" json:"routes"`
+
+	// Builtin names a server kennel declares itself (only BrowserName); never set from a file.
+	Builtin string `yaml:"-" json:"-"`
 }
 
 // IsRemote reports mode B.
@@ -189,6 +203,22 @@ type MCPAuth struct {
 	Header string `yaml:"header" json:"header"`
 	Prefix string `yaml:"prefix,omitempty" json:"prefix"`
 	Secret string `yaml:"secret" json:"secret"` // name of one of the server's secrets
+}
+
+// MCPTLS names this server's secrets that hold the TLS material kennel's proxy uses (ADR 0011).
+// The client key stays in the proxy: the agent never holds it.
+type MCPTLS struct {
+	CA         string `yaml:"ca,omitempty" json:"ca"`                   // verifies the server (alternative to ca_file)
+	ClientCert string `yaml:"client_cert,omitempty" json:"client_cert"` // presented for mutual TLS
+	ClientKey  string `yaml:"client_key,omitempty" json:"client_key"`
+	ServerName string `yaml:"server_name,omitempty" json:"server_name"` // the name in the server's certificate
+}
+
+// MCPRoute is one extra endpoint: an exact path, or a prefix ending in "/".
+type MCPRoute struct {
+	Path    string   `yaml:"path" json:"path"`
+	Methods []string `yaml:"methods" json:"methods"`
+	MaxBody string   `yaml:"max_body,omitempty" json:"max_body"` // e.g. "150m"; default 4m
 }
 
 // MCPTools filters tools. An empty allow list means every tool not denied; deny wins.

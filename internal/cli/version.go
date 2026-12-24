@@ -21,7 +21,7 @@ func newVersionCmd(g *globalFlags) *cobra.Command {
 				return enc.Encode(info)
 			}
 			writef(cmd.OutOrStdout(), "kennel %s (commit %s, built %s, %s %s/%s)\n",
-				info.Version, info.Commit, info.Date, info.Go, info.OS, info.Arch)
+				info.Version, info.ID(), info.Date, info.Go, info.OS, info.Arch)
 			return nil
 		},
 	}

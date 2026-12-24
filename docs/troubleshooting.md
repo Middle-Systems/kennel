@@ -15,10 +15,11 @@ relies on, and prints the next command for anything it finds.
 
 ## Containers fail with `unknown command "mcp-proxy"` (or another kennel command)
 
-The gateway image (`kennel-gateway:local`) holds an older `kennel` than the one that generated
-your compose file. Official releases carry the matching Linux binary and rebuild the image
-themselves; a kennel built from source on macOS or Windows cannot, and reuses whatever image
-exists (`kennel up` warns about this). Rebuild it from the same source, then `kennel up`:
+The gateway image (`kennel-gateway:local`) holds a different `kennel` than the one you are running.
+Official releases carry the matching Linux binary and rebuild the image themselves; a kennel built
+from source on macOS or Windows cannot. `kennel up` now checks this (it asks the image which commit
+it was built from, see `kennel version`) and refuses a mismatch with these commands. Rebuild the image
+from the same checkout as your kennel, then `kennel up`:
 
     # Linux, or anywhere with make and sha256sum
     make gateway-image
@@ -41,3 +42,26 @@ remove the stale volume and start again:
     kennel up
 
 Logs from before ADR 0012 stay in `.kennel/state/audit` on the host; kennel no longer writes there.
+
+## `kennel up` refuses: "generated files differ from what this kennel generates"
+
+`.devcontainer/` (or `.devcontainer/kennel/`) was generated for another configuration or by another
+kennel version. Starting from it would run a sandbox that does not match the kennel you are using,
+which fails in confusing ways (a gateway that cannot write its log, unknown commands). Run
+`kennel init`: the listed files are unmodified kennel files, so nothing of yours is overwritten. If
+`init` keeps a file because you edited it, `kennel init --force` regenerates it.
+
+## Which kennel is this?
+
+`kennel version` prints the commit a build came from, also for `go build`/`go install` source
+builds (`-dirty` when the checkout had uncommitted changes). If it disagrees with what you expect,
+another `kennel` is earlier on your PATH: `which -a kennel` lists them all.
+
+## Updating a source build (kennel developers)
+
+After pulling new kennel commits (`kennel fetch --apply` inside a kennel-managed checkout), rebuild
+the CLI and the matching gateway image in one go, and optionally apply them to a project:
+
+    bash scripts/dev-update.sh ../my-project
+
+It stops at the first problem (without closing your terminal) and says what it was.

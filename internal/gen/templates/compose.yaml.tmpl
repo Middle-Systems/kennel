@@ -159,8 +159,11 @@ services:
     runtime: {{.Cfg.Hardening.Runtime | q}}
 {{- end}}
     read_only: {{.Cfg.Hardening.ReadonlyRootfs}}
+    # exec: Docker mounts a tmpfs noexec unless told otherwise, and toolchains build and run
+    # binaries in /tmp (`go test`, `go run`). It protects nothing: the workspace is writable and
+    # executable.
     tmpfs:
-      - /tmp:rw,nosuid,nodev,size=1g,mode=1777
+      - /tmp:rw,exec,nosuid,nodev,size=1g,mode=1777
     environment:
 {{- range .Env}}
       {{.Key}}: {{.Value | q}}
@@ -211,6 +214,11 @@ services:
 {{- else}}
       {{$m.Network}}: {}
 {{- end}}
+{{- if $m.HostGateway}}
+    # The server runs on the machine running Docker. Docker Desktop resolves this name itself;
+    # Linux Docker Engine only for a container given it. Only this proxy is: never the agent.
+    extra_hosts: ["host.docker.internal:host-gateway"]
+{{- end}}
 {{- if or (not $m.Remote) $m.Staged}}
     depends_on:
 {{- if not $m.Remote}}
@@ -251,6 +259,11 @@ services:
 
   {{$m.ServerService}}:
     image: {{$m.Image | q}}
+{{- if $m.Build}}
+    # Built by `kennel up` from the pinned files in {{$m.Build}} (kennel docs: decisions/0015).
+    build:
+      context: {{$m.Build}}
+{{- end}}
     # Only on its own network: it can talk to kennel's proxy and egress forwarder, nothing else.
     networks: [{{$m.Network}}]
 {{- if or $m.Forwards $m.Staged}}
@@ -268,7 +281,7 @@ services:
     user: "{{$m.UID}}:{{$m.GID}}"
     read_only: true
     tmpfs:
-      - /tmp:rw,nosuid,nodev,size=256m,mode=1777
+      - /tmp:rw,nosuid,nodev,size={{$m.Tmp}},mode=1777
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: {{$m.Memory}}
@@ -310,7 +323,12 @@ services:
         #   {{.Name}}:{{.Listen}} -> {{.Target}}
 {{- end}}
         aliases: [{{range $i, $f := $m.Forwards}}{{if $i}}, {{end}}{{$f.Name}}{{end}}]
+{{- if eq $m.EgressNet "sandbox"}}
+      # Only to dial the agent's ports above; it listens on {{$m.Network}} only, never here.
+      sandbox: {}
+{{- else}}
       egress: {}
+{{- end}}
     user: {{$.KennelUser | q}}
     read_only: true
     cap_drop: [ALL]

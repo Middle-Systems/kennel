@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -125,6 +127,41 @@ func CheckEngine(ctx context.Context, r engine.Runner) error {
 	return nil
 }
 
+// CheckRuntime verifies that the engine has the OCI runtime hardening.runtime names, so a missing one
+// stops `up` with the reason instead of failing inside `compose up` ("unknown or invalid runtime
+// name"). If the engine cannot be asked, compose is left to report it.
+func CheckRuntime(ctx context.Context, r engine.Runner, name string) error {
+	if name == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := r.Run(ctx, "docker", "info", "--format", "{{json .Runtimes}}|{{.OperatingSystem}}")
+	if err != nil {
+		return nil
+	}
+	raw, osName, _ := strings.Cut(strings.TrimSpace(string(out)), "|")
+	var runtimes map[string]json.RawMessage
+	if json.Unmarshal([]byte(raw), &runtimes) != nil || len(runtimes) == 0 {
+		return nil
+	}
+	if _, ok := runtimes[name]; ok {
+		return nil
+	}
+	have := make([]string, 0, len(runtimes))
+	for k := range runtimes {
+		have = append(have, k)
+	}
+	sort.Strings(have)
+	msg := fmt.Sprintf("hardening.runtime is %q, but the container engine (%s) has no runtime of that name (it has: %s)", name, osName, strings.Join(have, ", "))
+	if strings.Contains(osName, "Docker Desktop") {
+		msg += "\n  Docker Desktop does not register custom runtimes, even when they are added in Settings > Docker Engine (spike S13, decisions/0014)"
+	} else {
+		msg += "\n  register it with the engine (for gVisor: `runsc install`, then restart Docker)"
+	}
+	return errors.New(msg + "\n  next: remove hardening.runtime from .kennel/config.yaml to use the engine's default runtime, then `kennel up`")
+}
+
 // EngineCPUs reports how many CPUs the engine has, or 0 if it cannot be determined.
 func EngineCPUs(ctx context.Context, r engine.Runner) int {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -153,6 +190,12 @@ func Up(ctx context.Context, e Env, root string, o UpOptions) (*UpResult, error)
 	if err != nil {
 		return nil, fmt.Errorf("%w\n  next: fix the problem above, then re-run", err)
 	}
+	if len(res.Stale) > 0 {
+		return nil, fmt.Errorf("generated files differ from what this kennel generates: %s\n  they are unmodified kennel files, so regenerating them overwrites nothing of yours\n  next: run `kennel init`, then `kennel up`", strings.Join(res.Stale, ", "))
+	}
+	if err := CheckRuntime(ctx, e.Runner, res.Config.Hardening.Runtime); err != nil {
+		return nil, err
+	}
 	// A preview port something else already holds would make `compose up` fail obscurely. Only
 	// check while the gateway is down: when it is up, it holds those ports itself.
 	if p0, err := compose.Open(root, e.GlobalDir); err == nil {
@@ -173,6 +216,9 @@ func Up(ctx context.Context, e Env, root string, o UpOptions) (*UpResult, error)
 		_, _ = fmt.Fprintf(e.logw(), "built the gateway image %s from this binary\n", res.GatewayImage)
 	case gatewayimage.Rebuilt:
 		_, _ = fmt.Fprintf(e.logw(), "rebuilt the gateway image %s (kennel was updated)\n", res.GatewayImage)
+	}
+	if err := checkGatewayBuild(ctx, e, root, res.GatewayImage); err != nil {
+		return nil, err
 	}
 
 	p, err := compose.Open(root, e.GlobalDir) // re-open: prepare just wrote the override and env file
@@ -229,7 +275,36 @@ func (e Env) gatewayLogTail(ctx context.Context, p *compose.Project) string {
 	if err != nil || strings.TrimSpace(string(out)) == "" {
 		return ""
 	}
-	return "\n  gateway log:\n    " + strings.ReplaceAll(strings.TrimSpace(string(out)), "\n", "\n    ")
+	// A crash-looping gateway repeats the same lines; show each once.
+	var lines []string
+	seen := map[string]bool{}
+	for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if !seen[l] {
+			seen[l] = true
+			lines = append(lines, l)
+		}
+	}
+	msg := "\n  gateway log:\n    " + strings.Join(lines, "\n    ")
+	if strings.Contains(string(out), "audit: open log") && strings.Contains(string(out), "permission denied") {
+		msg += "\n" + auditPermissionHint(p, e)
+	}
+	return msg
+}
+
+// auditPermissionHint explains a gateway that cannot write its audit log, from what this project's
+// compose file actually mounts there.
+func auditPermissionHint(p *compose.Project, e Env) string {
+	if len(p.Files) > 0 {
+		if b, err := os.ReadFile(p.Files[0]); err == nil && strings.Contains(string(b), "/audit\n        target: /var/log/kennel") { //nolint:gosec // the project's compose file
+			return "  cause: this project's compose.yaml mounts a host folder for the audit log, as an older kennel generated it; the gateway (uid 65532) cannot write there.\n  next: `kennel init` (or `kennel init --force` if it says you edited compose.yaml), then `kennel up`"
+		}
+	}
+	vol := p.Name + "_audit"
+	prefix := ""
+	if goos(e) == "windows" {
+		prefix = "MSYS_NO_PATHCONV=1 "
+	}
+	return "  cause: the audit volume " + vol + " is not owned by the gateway's uid (65532); it was first created from an older gateway image.\n  next: " + prefix + "docker run --rm -v " + vol + ":/v busybox:1.36 chown -R 65532:65532 /v   then `kennel up`"
 }
 
 // Running reports whether the service has a running container.

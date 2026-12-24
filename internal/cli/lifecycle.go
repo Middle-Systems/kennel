@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"runtime"
 	"strings"
 	"time"
@@ -346,13 +345,15 @@ func waitText(d time.Duration) string {
 	return fmt.Sprintf("%.1fs", d.Seconds())
 }
 
-// agentArgv is agent.command plus the user's extra arguments. For Claude Code with MCP servers
-// declared, kennel's read-only MCP client configuration is added with --mcp-config, which adds
-// to (never replaces) the project's own .mcp.json servers (ADR 0011).
+// agentArgv is agent.command plus the user's extra arguments. kennel's MCP servers, status line
+// and session context are added by the `claude` wrapper in the agent image (decisions/0013), so they
+// apply however Claude Code is started, not only through `kennel run`. With the claude preset a bare
+// `claude` becomes the wrapper's path, so nothing the agent puts on PATH can stand in for it
+// (decisions/0017, spike S17).
 func agentArgv(c *config.Config, extra []string) []string {
-	argv := append([]string{}, c.Agent.Command...)
-	if len(c.MCP.Servers) > 0 && c.Agent.Preset == "claude" && len(argv) > 0 && path.Base(argv[0]) == "claude" {
-		argv = append(argv, "--mcp-config", gen.MCPClientFile)
+	argv := append(append([]string{}, c.Agent.Command...), extra...)
+	if c.Agent.Preset == "claude" && len(argv) > 0 && argv[0] == "claude" {
+		argv[0] = gen.ClaudeWrapper
 	}
-	return append(argv, extra...)
+	return argv
 }

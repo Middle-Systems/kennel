@@ -108,7 +108,20 @@ func TestMCPRejects(t *testing.T) {
 		{"remote creds", remote("http://u:p@10.0.0.1/", ""), "no credentials"},
 		{"remote loopback", remote("http://127.0.0.1:8765/mcp", ""), "loopback"},
 		{"remote metadata", remote("http://169.254.169.254/", ""), "cloud-metadata"},
-		{"https needs ca", remote("https://10.0.0.1/mcp", ""), "ca_file: is required"},
+		{"https needs ca", remote("https://10.0.0.1/mcp", ""), "tls.ca: is required for an https remote"},
+		{"tls on http", remote("http://10.0.0.1/mcp", "      tls: {server_name: printer}\n"), "https remote only"},
+		{"tls ca and ca_file", remote("https://10.0.0.1/mcp", "      ca_file: ~/ca.pem\n      tls: {ca: c}\n      secrets: [{name: c, source_file: ~/c}]\n"), "not both"},
+		{"tls cert without key", remote("https://10.0.0.1/mcp", "      tls: {ca: c, client_cert: k}\n      secrets: [{name: c, source_file: ~/c}, {name: k, source_file: ~/k}]\n"), "go together"},
+		{"tls unknown secret", remote("https://10.0.0.1/mcp", "      tls: {ca: nope}\n"), "tls.ca: \"nope\" is not one of this server"},
+		{"tls bad server name", remote("https://10.0.0.1/mcp", "      tls: {ca: c, server_name: \"a b\"}\n      secrets: [{name: c, source_file: ~/c}]\n"), "not a valid host name"},
+		{"tls on local", local("      tls: {server_name: printer}\n"), "remote servers only"},
+		{"route covers mcp", local("      routes: [{path: /mcp, methods: [PUT]}]\n"), "covers the MCP path"},
+		{"route under mcp", local("      routes: [{path: /mcp/x/, methods: [PUT]}]\n"), "covers the MCP path"},
+		{"route root", local("      routes: [{path: /, methods: [PUT]}]\n"), "not be '/'"},
+		{"route method", local("      routes: [{path: /up/, methods: [put]}]\n"), "uppercase"},
+		{"route no method", local("      routes: [{path: /up/, methods: []}]\n"), "at least one method"},
+		{"route too big", local("      routes: [{path: /up/, methods: [PUT], max_body: 5g}]\n"), "above the limit"},
+		{"route traversal", local("      routes: [{path: /up/../x/, methods: [PUT]}]\n"), "must start with"},
 		{"auth unknown secret", remote("http://10.0.0.1/", "      auth: {header: Authorization, secret: nope}\n"), "not one of this server's secrets"},
 		{"unused remote secret", remote("http://10.0.0.1/", "      secrets: [{name: k, source_file: ~/k}]\n"), "unused"},
 		{"remote egress", remote("http://10.0.0.1/", "      egress: [{name: a, target: 10.0.0.2:1}]\n"), "local servers only"},
@@ -168,5 +181,31 @@ func TestMCPServerIDs(t *testing.T) {
 		"    - {name: beta, image: \"x/y:1" + mcpDigest + "\", port: 1, user: \"61001\"}\n"
 	if got := problems(t, dup); !strings.Contains(got, "same uid 61001") {
 		t.Errorf("two servers sharing a uid must be refused: %q", got)
+	}
+}
+
+func TestMCPRemoteMutualTLSIsValid(t *testing.T) {
+	src := "version: 1\nmcp:\n  servers:\n    - name: printer\n      remote: \"https://192.168.1.50:8765/mcp\"\n" +
+		"      tls: {ca: bridge_ca, client_cert: bridge_agent_cert, client_key: bridge_agent_key, server_name: printer}\n" +
+		"      auth: {header: Authorization, prefix: \"Bearer \", secret: bridge_token}\n" +
+		"      secrets:\n" +
+		"        - {name: bridge_ca, source_file: ~/.config/kennel/bridge/ca.pem}\n" +
+		"        - {name: bridge_agent_cert, source_file: ~/.config/kennel/bridge/agent.pem}\n" +
+		"        - {name: bridge_agent_key, source_file: ~/.config/kennel/bridge/agent-key.pem}\n" +
+		"        - {name: bridge_token, source_file: ~/.config/kennel/bridge/token}\n"
+	if got := problems(t, src); got != "" {
+		t.Fatalf("mTLS plus a header must be valid: %s", got)
+	}
+}
+
+func TestMCPRoutesValid(t *testing.T) {
+	src := "version: 1\nmcp:\n  servers:\n    - name: printer\n      remote: \"http://10.0.0.5:8765/mcp\"\n" +
+		"      routes:\n        - {path: /agent/files/, methods: [PUT], max_body: 150m}\n"
+	c := mustParse(t, src, LayerProject)
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.MCP.Servers[0].Routes[0].RouteMaxBody(); got != 150<<20 {
+		t.Errorf("max_body: %d", got)
 	}
 }

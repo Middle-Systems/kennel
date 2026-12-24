@@ -103,12 +103,13 @@ func TestInitCreatesTheFiles(t *testing.T) {
 		".devcontainer/Dockerfile", ".devcontainer/compose.yaml", ".devcontainer/devcontainer.json",
 		".devcontainer/entrypoint.sh", ".devcontainer/.gitattributes",
 		".devcontainer/agent/claude/package.json", ".devcontainer/agent/claude/package-lock.json",
+		".devcontainer/agent/openspec/package.json", ".devcontainer/agent/openspec/package-lock.json",
 	} {
 		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(want))); err != nil {
 			t.Errorf("missing %s", want)
 		}
 	}
-	if len(rep.Written) != 10 {
+	if len(rep.Written) != 12 {
 		t.Errorf("wrote %d files: %v", len(rep.Written), rep.Written)
 	}
 	fi, _ := os.Stat(filepath.Join(root, ".devcontainer/entrypoint.sh"))
@@ -387,10 +388,14 @@ func TestWarnings(t *testing.T) {
 		t.Fatal(err)
 	}
 	all := strings.Join(p.Warnings, "\n")
-	for _, want := range []string{"fsmonitor", "shell alias", "volume"} {
+	for _, want := range []string{"fsmonitor", "shell alias"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("missing warning about %q:\n%s", want, all)
 		}
+	}
+	// Volume mode is supported (seeding, `kennel fetch`): init must not tell people to avoid it.
+	if strings.Contains(all, "volume") {
+		t.Errorf("a stale volume-mode warning:\n%s", all)
 	}
 	// A gitfile (worktree) is flagged.
 	root2 := project(t, "node-vite", "w")
@@ -414,8 +419,11 @@ func TestWarnings(t *testing.T) {
 			df = string(a.File.Content)
 		}
 	}
-	if !strings.Contains(df, "WARNING") || strings.Contains(df, "npm ci") || strings.Contains(df, "sha512") {
-		t.Errorf("an unpinned version must not claim a verified install:\n%s", df)
+	// Only the agent's own stage: OpenSpec's stage is always installed from a kennel-held lockfile.
+	stage := df[strings.Index(df, "AS agent-claude"):]
+	stage = stage[:strings.Index(stage, "\nFROM ")]
+	if !strings.Contains(stage, "WARNING") || strings.Contains(stage, "npm ci") || strings.Contains(stage, "sha512") {
+		t.Errorf("an unpinned version must not claim a verified install:\n%s", stage)
 	}
 }
 

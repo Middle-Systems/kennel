@@ -335,6 +335,7 @@ Also benchmark: proxy overhead (p50/p99 CONNECT setup latency) and throughput; f
 - Optional stronger runtimes (gVisor `runsc`, Kata); microVM backends.
 - Opt-in, local-only TLS inspection (high risk; needs its own threat model).
 - Podman rootless as a fully supported target.
+- A kennel host: sandboxes on a dedicated, single-tenant remote engine over an `ssh://` Docker context, so a kernel escape lands off the person's machine and gVisor is usable (ADR 0018, proposed; spike S18 first). Kubernetes as a host to investigate after that.
 
 ## 13. Assumptions to verify in spikes (do these first)
 
@@ -356,6 +357,7 @@ Also benchmark: proxy overhead (p50/p99 CONNECT setup latency) and throughput; f
 - Default `workspace.mode` per OS once S8 data exists.
 - Whether `fetch` should exist in v1 or whether volume mode ships behind a flag.
 - Telemetry: default is **none**. Any future opt-in telemetry needs an ADR.
+- Kennel hosts in a cloud, besides on the person's own LAN (ADR 0018): network position, cost, where the host's credentials live.
 
 ## 15. Documentation deliverables
 

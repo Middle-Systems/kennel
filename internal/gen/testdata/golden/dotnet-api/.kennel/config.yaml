@@ -47,9 +47,16 @@ devcontainer:
 # The server inside the sandbox must listen on 0.0.0.0, not localhost.
 ports: []
 
+# A browser the agent can drive (screenshots, clicks, WebGL by software rendering) that opens
+# these ports of the agent's own dev servers as http://localhost:<port> and reaches nothing else:
+# no internet, no host. Built by `kennel up`; the dev server must listen on 0.0.0.0, as for ports.
+# Prefer this to a browser in agent.apt_packages (kennel docs: decisions/0015).
+# browser:
+#   ports: [5173]
+
 hardening:
   readonly_rootfs: false
-  # e.g. "runsc" for gVisor, if installed.
+  # e.g. "runsc" for gVisor, if the engine has it (Linux; Docker Desktop cannot: decisions/0014).
   runtime: ""
   pids_limit: 1024
   memory: "8g"
@@ -68,14 +75,21 @@ protected_paths: []
 
 # Credentials are explicit and opt-in. Only the file's location is written here, never its value.
 # The file is mounted read-only at /run/secrets/<name>; `env` exports it as that variable at start.
+# optional: true gives it to the agent only for a person who has the file, so a shared config can
+# declare it and each person opts in. Not for pushing: the agent commits and you push from your
+# machine, so no push credential belongs here (kennel docs: decisions/0016).
 # secrets:
-#   - name: github_token
-#     source_file: ~/.config/kennel/github_token
-#     env: GH_TOKEN
+#   - name: registry_read_token
+#     source_file: ~/.config/kennel/registry_read_token
+#     env: REGISTRY_TOKEN
+#     optional: true
 
-git:
-  user_name: ""
-  user_email: ""
+# The agent commits as your own git does (user.name and user.email from git on this machine; nothing
+# else of your git config is used). To differ, set it in ~/.config/kennel/config.yaml, not here:
+# this file is shared, and a value here overrides everyone's, even an empty one.
+# git:
+#   user_name: "Your Name"
+#   user_email: "you@example.com"
 
 # MCP servers: the agent's path to tools and local systems (kennel docs: decisions/0011). Each runs
 # in its own containers; the agent reaches it only through kennel's audit proxy, and the server

@@ -351,8 +351,9 @@ func TestMCPOverrideMountsSecretsIntoOneContainerOnly(t *testing.T) {
 	if got := mounts("mcpsecrets-printer-remote")["/in/bridge_token"]; got == "" {
 		t.Error("the remote server's staging container must get the auth secret")
 	}
+	// They appear only with their config-hash label: never with a volume.
 	for _, svc := range []string{"mcp-printer", "mcpproxy-printer", "mcpproxy-printer-remote", "mcpegress-printer"} {
-		if _, ok := doc.Services[svc]; ok {
+		if s, ok := doc.Services[svc]; ok && len(s.Volumes) > 0 {
 			t.Errorf("%s must not bind-mount any host secret file", svc)
 		}
 	}
@@ -385,4 +386,151 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// A remote server with mutual TLS: the proxy config points at the staged files, and the staging
+// container (never the agent, never the proxy directly) mounts the host files.
+func TestMCPStateFilesMutualTLS(t *testing.T) {
+	c := config.Default()
+	c.Project = "demo"
+	c.MCP.Servers = []config.MCPServer{{
+		Name: "printer", Remote: "https://192.168.1.50:8765/mcp",
+		TLS: &config.MCPTLS{CA: "bridge_ca", ClientCert: "bridge_agent_cert", ClientKey: "bridge_agent_key", ServerName: "printer"},
+		Secrets: []config.MCPSecret{
+			{Name: "bridge_ca", SourceFile: "~/b/ca.pem"},
+			{Name: "bridge_agent_cert", SourceFile: "~/b/agent.pem"},
+			{Name: "bridge_agent_key", SourceFile: "~/b/agent-key.pem"},
+		},
+	}}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	files, err := MCPStateFiles(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p mcpgw.ProxyConfig
+	for _, f := range files {
+		if f.Path == ".kennel/state/mcp/printer/proxy.json" {
+			mustJSON(t, f.Content, &p)
+		}
+	}
+	if p.CAFile != "/run/secrets/bridge_ca" || p.ClientCert != "/run/secrets/bridge_agent_cert" || p.ClientKey != "/run/secrets/bridge_agent_key" || p.ServerName != "printer" {
+		t.Errorf("proxy TLS config: %+v", p)
+	}
+	ov, err := Override(OverrideInputs{Config: c, MCPClientDir: "${KENNEL_STATE}/mcp/agent", MCPSources: map[string]string{
+		"printer/bridge_ca": "/h/ca.pem", "printer/bridge_agent_cert": "/h/agent.pem", "printer/bridge_agent_key": "/h/agent-key.pem",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(ov.Content)
+	i := strings.Index(body, "mcpsecrets-printer:")
+	if i < 0 || !strings.Contains(body[i:], `target: "/in/bridge_agent_key"`) {
+		t.Errorf("the client key must be staged by mcpsecrets-printer:\n%s", body)
+	}
+	if strings.Contains(body[:max(i, 0)], "agent-key.pem") {
+		t.Error("the client key must not be mounted anywhere else")
+	}
+}
+
+func TestMCPStateFilesRoutes(t *testing.T) {
+	c := config.Default()
+	c.Project = "demo"
+	c.MCP.Servers = []config.MCPServer{{Name: "printer", Remote: "http://10.0.0.5:8765/mcp",
+		Routes: []config.MCPRoute{{Path: "/agent/files/", Methods: []string{"PUT"}, MaxBody: "150m"}}}}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	files, err := MCPStateFiles(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p mcpgw.ProxyConfig
+	for _, f := range files {
+		if f.Path == ".kennel/state/mcp/printer/proxy.json" {
+			mustJSON(t, f.Content, &p)
+		}
+	}
+	if len(p.Routes) != 1 || p.Routes[0].Path != "/agent/files/" || p.Routes[0].MaxBodyBytes != 150<<20 || p.Routes[0].Methods[0] != "PUT" {
+		t.Errorf("routes: %+v", p.Routes)
+	}
+}
+
+// A proxy or forwarder reads its config only at start, and compose recreates a container only when
+// its definition changes. Found live: a corrected remote address was written to proxy.json but the
+// running proxy kept dialing the old one. The override's label carries the config's hash.
+func TestMCPConfigChangeRecreatesItsContainers(t *testing.T) {
+	labels := func(c *config.Config) map[string]string {
+		t.Helper()
+		f, err := Override(OverrideInputs{Config: c, MCPClientDir: "${KENNEL_STATE}/mcp/agent", MCPSources: map[string]string{
+			"printer/moonraker_api_key": "/k/a", "printer-remote/bridge_token": "/k/b",
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Services map[string]struct {
+				Labels map[string]string `yaml:"labels"`
+			} `yaml:"services"`
+		}
+		if err := yaml.Unmarshal(f.Content, &doc); err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for svc, s := range doc.Services {
+			if v := s.Labels["dev.kennel.config"]; v != "" {
+				out[svc] = v
+			}
+		}
+		return out
+	}
+	c := config.Default()
+	withMCP(c)
+	before := labels(c)
+	for _, svc := range []string{"mcpproxy-printer", "mcpproxy-printer-remote", "mcpegress-printer"} {
+		if before[svc] == "" {
+			t.Errorf("%s has no config-hash label: %v", svc, before)
+		}
+	}
+	c.MCP.Servers[1].Remote = "http://192.168.1.207:8765/mcp"
+	after := labels(c)
+	if after["mcpproxy-printer-remote"] == before["mcpproxy-printer-remote"] {
+		t.Error("a new remote address must change the remote proxy's label, so `kennel up` recreates it")
+	}
+	if after["mcpproxy-printer"] != before["mcpproxy-printer"] || after["mcpegress-printer"] != before["mcpegress-printer"] {
+		t.Error("an unrelated server's containers must not be recreated")
+	}
+}
+
+// A remote server on the machine running Docker, declared portably: only its proxy can resolve the
+// name (on Linux Docker Engine it needs host-gateway; Docker Desktop has it built in).
+func TestRemoteOnTheDockerHostIsPortable(t *testing.T) {
+	in, presets := inputsFor(t, "go-http", func(c *config.Config) {
+		withMCP(c)
+		c.MCP.Servers[1].Remote = "https://host.docker.internal:8766/mcp"
+		c.MCP.Servers[1].Auth = nil
+		c.MCP.Servers[1].Secrets = []config.MCPSecret{{Name: "app_ca", SourceFile: "~/ca.crt"}}
+		c.MCP.Servers[1].TLS = &config.MCPTLS{CA: "app_ca", ServerName: "partsmith"}
+	})
+	files, err := Committed(in, presets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw struct {
+		Services map[string]map[string]any `yaml:"services"`
+	}
+	if err := yaml.Unmarshal([]byte(contentOf(t, files, ".devcontainer/compose.yaml")), &raw); err != nil {
+		t.Fatal(err)
+	}
+	for svc, s := range raw.Services {
+		hosts, _ := s["extra_hosts"].([]any)
+		want := svc == "mcpproxy-printer-remote"
+		if got := len(hosts) == 1 && hosts[0] == "host.docker.internal:host-gateway"; got != want {
+			t.Errorf("%s: extra_hosts %v (want host-gateway: %v)", svc, s["extra_hosts"], want)
+		}
+	}
+	if err := in.Config.Validate(); err != nil {
+		t.Errorf("a host.docker.internal remote must be valid: %v", err)
+	}
 }

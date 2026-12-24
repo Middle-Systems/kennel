@@ -16,10 +16,25 @@ import (
 // written by `fetch`.
 const RefPrefix = "refs/kennel/"
 
-// alwaysGated are paths that run on the host or in its tooling when someone later checks out,
-// commits or builds, whether or not they are in protected_paths. Changes to them are held for
-// confirmation like protected paths are.
-var alwaysGated = []string{".gitmodules", ".gitattributes", ".husky", ".pre-commit-config.yaml"}
+// alwaysGated are paths at the repository root that run on the host or in its tooling by
+// themselves, whether or not they are in protected_paths: on checkout or commit (submodules, hooks,
+// LFS), on opening the folder (the IDE), or on a push (CI, with the repository's secrets). The line
+// is "runs without the person choosing to run project code": a Makefile or package.json runs only
+// when someone runs it, and gating every such file would bury the ones that matter. Changes to
+// these are held for confirmation like protected paths are (decisions/0017, handoff).
+var alwaysGated = []string{
+	".gitmodules", ".gitattributes", ".lfsconfig", ".husky", ".pre-commit-config.yaml",
+	".vscode", ".github", ".gitlab-ci.yml", ".circleci", ".buildkite", "Jenkinsfile",
+	"azure-pipelines.yml", "bitbucket-pipelines.yml",
+}
+
+// gatedNames are file names that apply wherever they are, not only at the root: git reads
+// .gitattributes in every directory, and direnv and mise load their files when a shell enters one.
+var gatedNames = []string{".gitattributes", ".envrc", "mise.toml", ".mise.toml", "mise.local.toml", ".mise.local.toml"}
+
+// gatedSuffixes are file name endings that are gated anywhere: an editor workspace file carries
+// tasks and settings like .vscode does.
+var gatedSuffixes = []string{".code-workspace"}
 
 // Change is one path the agent's branch changes relative to the host's HEAD.
 type Change struct {
@@ -240,11 +255,65 @@ func gatedSet(protected []string) []string {
 	return append(append([]string(nil), protected...), alwaysGated...)
 }
 
-// isGated reports whether path is one of the gated paths or lies inside one.
+// isGated reports whether path is one of the gated paths or lies inside one, as the host's file
+// system would see it. Paths are compared after foldPath, so a variant that names the same file on
+// Windows or macOS (case, trailing dots and spaces, ignorable characters) is gated like the
+// original, and a path a Windows checkout could resolve unexpectedly is gated whatever it names.
 func isGated(path string, gated []string) bool {
+	if suspiciousPath(path) {
+		return true
+	}
+	p := foldPath(path)
 	for _, g := range gated {
-		g = strings.TrimSuffix(g, "/")
-		if path == g || strings.HasPrefix(path, g+"/") {
+		g = foldPath(strings.TrimSuffix(g, "/"))
+		if p == g || strings.HasPrefix(p, g+"/") {
+			return true
+		}
+	}
+	base := p[strings.LastIndex(p, "/")+1:]
+	for _, n := range gatedNames {
+		if base == foldPath(n) {
+			return true
+		}
+	}
+	for _, s := range gatedSuffixes {
+		if strings.HasSuffix(base, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// foldPath is path as the most forgiving host file system resolves it: case folded (Windows,
+// macOS), each component without trailing dots and spaces (Windows drops them), and without the
+// code points HFS+ ignores (the same list git uses to protect .git, utf8.c).
+func foldPath(path string) string {
+	parts := strings.Split(path, "/")
+	for i, c := range parts {
+		c = strings.Map(func(r rune) rune {
+			if hfsIgnorable(r) {
+				return -1
+			}
+			return r
+		}, c)
+		parts[i] = strings.ToLower(strings.TrimRight(c, ". "))
+	}
+	return strings.Join(parts, "/")
+}
+
+func hfsIgnorable(r rune) bool {
+	return (r >= 0x200c && r <= 0x200f) || (r >= 0x202a && r <= 0x202e) || (r >= 0x206a && r <= 0x206f) || r == 0xfeff
+}
+
+// suspiciousPath reports a path that a Windows checkout could resolve to some other file: a
+// component that looks like an 8.3 short name ("PROGRA~1"), or one with a backslash or colon
+// (a path separator, an alternate data stream).
+func suspiciousPath(path string) bool {
+	for _, c := range strings.Split(path, "/") {
+		if strings.ContainsAny(c, `\:`) {
+			return true
+		}
+		if i := strings.LastIndex(c, "~"); i >= 0 && i+1 < len(c) && c[i+1] >= '0' && c[i+1] <= '9' {
 			return true
 		}
 	}

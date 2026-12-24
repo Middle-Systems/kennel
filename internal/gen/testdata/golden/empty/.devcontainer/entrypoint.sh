@@ -1,9 +1,10 @@
 #!/bin/sh
-# kennel:generated sha256=c4953fcdd1c88e0ec0849941156227cdd82fcddfb336b208c43c54115b90a254
+# kennel:generated sha256=bcd1e0ae23164018e6f0502982e55ec1272714a0c5eba44042f334632984e115
 # Starts the agent container. Exports each declared secret as an environment variable from its
 # mounted file, so the value never appears in `docker inspect`, in generated files or in logs.
 # KENNEL_SECRETS_ENV is a list of "name:ENVVAR" pairs separated by ';' (names and variable names
-# are validated by kennel; ENVVAR may be empty when the secret is only mounted as a file).
+# are validated by kennel; ENVVAR may be empty when the secret is only mounted as a file). A name
+# starting with '?' is optional: kennel mounts it only for a person who has the file.
 set -eu
 
 if [ -n "${KENNEL_SECRETS_ENV:-}" ]; then
@@ -13,7 +14,12 @@ if [ -n "${KENNEL_SECRETS_ENV:-}" ]; then
     name=${pair%%:*}
     var=${pair#*:}
     [ -n "$var" ] || continue
-    file="/run/secrets/$name"
+    optional=
+    case "$name" in "?"*) optional=1; name=${name#?} ;; esac
+    file="${KENNEL_SECRETS_DIR:-/run/secrets}/$name"
+    if [ -n "$optional" ] && [ ! -e "$file" ]; then
+      continue
+    fi
     if [ ! -r "$file" ]; then
       echo "kennel: secret '$name' is declared but $file is not readable" >&2
       exit 1

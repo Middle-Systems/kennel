@@ -266,6 +266,7 @@ func (c *Config) Validate() error {
 	}
 
 	c.validateMCP(bad)
+	c.validateBrowser(bad)
 
 	// Unsafe.
 	for _, cap := range c.Unsafe.CapAdd {

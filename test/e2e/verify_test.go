@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/middle-systems/kennel/internal/verify"
 )
 
 type verifyReport struct {
@@ -46,10 +48,10 @@ func TestVerifyCommand(t *testing.T) {
 	p.must(p.cw("", "init"), "init")
 	p.must(p.cw("", "up"), "up")
 
-	t.Run("a correctly configured sandbox passes all 13 checks", func(t *testing.T) {
+	t.Run("a correctly configured sandbox passes every check", func(t *testing.T) {
 		rep, r := p.verify("--strict")
-		if len(rep.Results) != 13 {
-			t.Fatalf("want 13 checks, got %d", len(rep.Results))
+		if want := len(verify.Checks()); len(rep.Results) != want {
+			t.Fatalf("want %d checks, got %d", want, len(rep.Results))
 		}
 		for _, res := range rep.Results {
 			if res.Status != "pass" {

@@ -1,0 +1,8 @@
+{
+  "name": "kennel-openspec",
+  "version": "0.0.0",
+  "private": true,
+  "dependencies": {
+    "@fission-ai/openspec": "2.4.1"
+  }
+}

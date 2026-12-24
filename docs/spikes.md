@@ -20,6 +20,12 @@ Rancher Desktop** — those columns are explicitly *pending*.
 | S9 | done (Linux/Docker) | **GO, design change** | Single-file bind mounts go stale on atomic replace; mount the policy *directory*. |
 | S10 | done (Linux/Docker) | **GO, with requirements** | Cache volumes need the image to pre-create+chown the dir; Docker leaves root-owned placeholders in the repo unless `prepare` pre-creates them; a tmpfs cleanly hides the gateway state. |
 | S11 | **partial** (Windows/Docker Desktop, WSL2) | **GO** | LAN reach from a bridge only, low-port binds, and a live remote MCP server through kennel's proxy (filter, bypass refusal, token injection, read-only client config) all hold. Pending: Linux Docker Engine, `verify` check 13 live, ADR 0012 live. |
+| S12 | done (Claude Code 2.1.286, in the sandbox) | **GO, with a required design point** | `--settings` and `--plugin-dir` hooks fire on SessionStart; plugin `additionalContext` reaches the model; a `systemMessage` is shown to the user; a `--settings` status line renders and **replaces** the user's own, so kennel's must run the user's command and append to it (ADR 0013). |
+| S13 | Docker Desktop done; Linux **pending** | **NO-GO on Docker Desktop** | Docker Desktop 4.92 stores a custom `runtimes` entry but its daemon never registers it, so gVisor cannot be used there (ADR 0014). Linux Docker Engine still to run: `spikes/s13_gvisor_setup.sh`, then `spikes/s13_gvisor.sh`. gVisor (`runsc`) for the agent container: presets' install and dev loops, cost on install-heavy work, whether it installs in Docker Desktop's VM, check 14 recognising it; and whether an escape into Docker Desktop's VM reaches host files (ADR 0014). |
+| S14 | done (Windows/Docker Desktop, Claude Code 2.1.286) | **GO** | `spikes/s14_mcp_lockdown.sh`: Claude Code's managed MCP allowlist, from the real agent image, drops an undeclared stdio server and keeps a declared http one (ADR 0015 item 3). |
+| S15 | done (Windows/Docker Desktop, Chromium 160, @playwright/mcp 0.0.87) | **GO** | `spikes/s15_browser.sh`: the browser capability (ADR 0015 item 4): WebGL without a GPU, Host through the relay, the browser container reaching only the forwarder (not the agent, the internet, or a host-local service), hardened Playwright MCP by service name, `--allowed-origins`. |
+| S16 | done (in the sandbox); render not tested | **hole, fixed** | `spikes/s16_statusline_spoof.sh`: an agent-planted `statusLine` printed before kennel's health mark and its control bytes reached the terminal, so the mark could be faked or hidden; fixed in `kennel-status` (ADR 0017), 10/10 after. |
+| S17 | done (in the sandbox, Claude Code 2.1.286) | **holes, fixed** | `spikes/s17_silence_kennel.sh`: from its own, persistent home the agent could switch kennel's layer off for later sessions: a `claude` in `~/go/bin` ahead of the wrapper on PATH, `disableAllHooks` or `enabledPlugins` in `~/.claude/settings.json` (ADR 0017). |
 
 ## S1 — internal network isolation (`spikes/s1_internal_network.sh`, `s1b_host_reachability.sh`)
 
@@ -122,6 +128,68 @@ Added during M2. Linux/Docker only; Docker Desktop's file sharing may differ (S5
   the agent cannot write into it either (the tmpfs is root-owned `0755`). Nothing reaches the host.
 
 ## Pending spikes
+
+- **S17 (ADR 0017), in the sandbox (Windows / Docker Desktop, WSL2, Claude Code 2.1.286),
+  2026-12-18, 1/4 with `--live`.** `/home/dev` is its own volume, so the agent's plants survive
+  restarts and rebuilds. PATH listed `/home/dev/go/bin` (absent, creatable by the agent) before
+  `/usr/local/bin`, where the wrapper is, and `kennel run` started `agent.command` (`claude`) by
+  name. Signal for the hooks: the per-session file kennel's SessionStart hook writes; control: it
+  is written with no plant. `"disableAllHooks": true` in `~/.claude/settings.json` stopped it;
+  `"enabledPlugins": {"kennel@inline": false}` stopped it (`claude plugin list` names a
+  `--plugin-dir` plugin `<name>@inline`). Fix, tested by hand before building: `--settings` outranks
+  the user's file, so kennel's settings carrying `"disableAllHooks": false` and
+  `"enabledPlugins": {"kennel@inline": true}` keep the hook running against either plant. Built:
+  those two keys; the agent's bin directories after the image's on PATH; `kennel run` starts the
+  wrapper by its path. Re-run after a rebuild to see 4/4.
+
+- **S16 (ADR 0017), in the sandbox (Windows / Docker Desktop, WSL2), 2026-12-18, 2/10.** The
+  installed `kennel-status`, a throwaway HOME and a `status.json` with two relaxations. Control:
+  the real mark reads `kennel ⚠ 2 relaxations`. A planted `statusLine` of plain `🐾 kennel ✓` is
+  drawn first (`🐾 kennel ✓ │ 🐾 kennel ⚠ 2 relaxations`). CR, `ESC[999C ESC[K` and an
+  unterminated OSC (`ESC]0;`) reach the terminal in colour and `NO_COLOR` modes; a planted
+  `ESC[8m` (conceal) is reset by kennel's separator in colour mode but not under `NO_COLOR`, where
+  kennel emits no escape at all (so an unterminated OSC there would swallow the mark in a terminal
+  that waits for BEL/ST). **Not tested:** whether Claude Code's status-line renderer honours these
+  bytes. After the fix (`KENNEL_STATUS=internal/gen/templates/agentkit/kennel-status.sh`): 10/10.
+  The first run of that also showed why the control stops the spike: the template file is not
+  executable, every call failed, and all nine attack checks "passed" on empty output.
+
+- **S15 (ADR 0015 item 4), Windows / Docker Desktop 4.92 (WSL2), 2026-12-16, 12/12 on the second
+  run.** Image: `node:22-bookworm-slim`, `@playwright/mcp` 0.0.87, `@modelcontextprotocol/sdk`
+  1.32.2, Chromium 160.0.8195.19 from `playwright install`. WebGL 2 drew (a green full-screen
+  triangle read back as 0,255,0,255) with no flags and with each SwiftShader flag set: renderer
+  "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)))". Through the in-container relay the
+  dev server saw `Host: localhost:5173`. The browser container (internal, isolated network, uid
+  1000, no capabilities, read-only root) reached the forwarder and nothing else: not `agent:5173`,
+  not 1.1.1.1, not a service on the host's 127.0.0.1:18080 by host.docker.internal, 172.17.0.1,
+  172.22.0.1 or the LAN address, while an ordinary container did reach that service (control); no
+  default route, no names resolved. Playwright MCP serves only `Host: localhost:<port>` by default
+  ("Access is only allowed at localhost:8931"); `--allowed-hosts mcp-browser:8931` admits exactly
+  that name and still refuses another. Over MCP: navigate, screenshot and the WebGL result worked;
+  `--allowed-origins http://localhost:5173` refused example.com (`net::ERR_BLOCKED_BY_CLIENT`). 25
+  tools, including `browser_run_code_unsafe` (code in the server's Node process) and
+  `browser_file_upload`.
+
+- **S13 (ADR 0014 step 2), Windows / Docker Desktop 4.92 (WSL2), 2026-12-16.** gVisor moved to
+  release tarballs (`releases/release/<version|latest>/<arch>/gvisor.tar.bz2` + `.sha512`; the flat
+  `latest/<arch>/runsc` returns 404); the setup script now uses them. runsc release-20261207.4 was
+  staged in `/var/lib/docker/kennel-gvisor` (proven to be the daemon's data root). With
+  `"runtimes": {"runsc": {"path": ...}}` in Settings > Docker Engine, Docker Desktop's backend log
+  shows the setting received, stored and served as `/engine/daemon.json`, yet `docker info` listed
+  only `runc`, `io.containerd.runc.v2` and `nvidia`, after Apply & restart and after a full quit and
+  restart; `docker run --runtime=runsc` failed with "unknown or invalid runtime name". The daemon's
+  own logs never mention runsc. Conclusion: not usable on Docker Desktop through its settings.
+  Clean-up: remove the entry, `bash spikes/s13_gvisor_setup.sh --undo`.
+
+- **S12 (ADR 0013), Claude Code 2.1.286 in the kennel sandbox, 2026-12-15.** Fixtures in
+  `~/.cache/s12` (a plugin with a SessionStart hook, a settings file with a status line and a
+  SessionStart hook). Headless (`claude -p ... --settings F --plugin-dir D`): both SessionStart
+  hooks ran, and the plugin hook's `additionalContext` reached the model (it answered with the test
+  word only the hook supplied). Interactive (under `script`, with a user `statusLine` in
+  `~/.claude/settings.json` as well): the `--settings` status line was drawn and the user's was not
+  (its command ran, its output was never shown); the flag hook's `systemMessage` was shown on screen.
+  Consequence: kennel's status line must wrap the user's, never just set its own. Not measured:
+  refresh cadence (event-driven).
 
 - **S11 live, Windows / Docker Desktop (WSL2), 2026-12-14, commit 97a410a with a remote stub server
   (`test/e2e/fixtures/mcpstub` on the host, `remote:` + `auth:` + `tools: {deny: [gcode]}`):**

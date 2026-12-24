@@ -99,6 +99,10 @@ func VerifyEnv(ctx context.Context, e Env, root string, mutate bool) (*verify.En
 		return ClassifyListeners(string(out)), nil
 	}
 	ve.MCP, ve.MCPSecrets = mcpVerify(p.Cfg)
+	if p.Cfg.Agent.Preset == "claude" {
+		ve.MCPLock = gen.ClaudeManagedURLs(p.Cfg)
+		ve.AgentKit = true
+	}
 	ve.HostGet = hostGet
 	ve.AllowTemp = func(ctx context.Context, hosts []string) (func(), time.Duration, error) {
 		return allowTemp(ctx, e, p, root, hosts)
@@ -246,7 +250,7 @@ func (h *heldProc) Close() error {
 func mcpVerify(c *config.Config) ([]verify.MCPServer, func() ([][]byte, error)) {
 	var servers []verify.MCPServer
 	var files []string
-	for _, s := range c.MCP.Servers {
+	for _, s := range c.Servers() {
 		v := verify.MCPServer{Name: s.Name, Port: s.ProxyPort(), Path: s.EndpointPath()}
 		if s.IsRemote() {
 			if u, err := url.Parse(s.Remote); err == nil {
@@ -255,6 +259,15 @@ func mcpVerify(c *config.Config) ([]verify.MCPServer, func() ([][]byte, error)) 
 					port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
 				}
 				v.Direct = append(v.Direct, net.JoinHostPort(u.Hostname(), port))
+			}
+		} else if s.Builtin == config.BrowserName {
+			// The browser's forwarder is on sandbox to dial the agent's own ports, so its name
+			// resolves there; it must accept nothing there (it listens on mcp-browser only). Its
+			// targets are the agent's own ports, so they are not "direct" targets (decisions/0015).
+			v.Hidden = append(v.Hidden, "mcp-"+s.Name)
+			for _, e := range s.Egress {
+				v.Hidden = append(v.Hidden, e.Name)
+				v.Direct = append(v.Direct, fmt.Sprintf("mcpegress-%s:%d", s.Name, e.ListenPort()))
 			}
 		} else {
 			v.Hidden = append(v.Hidden, "mcp-"+s.Name, "mcpegress-"+s.Name)

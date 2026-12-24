@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -399,15 +400,15 @@ func TestSecretsAreMountedButNeverRead(t *testing.T) {
 	const sentinel = "ghp_SUPERSECRETVALUE123"
 	secret := filepath.Join(home, "gh_token")
 	_ = os.WriteFile(secret, []byte(sentinel), 0o600)
-	edit(t, root, ".kennel/config.yaml", "# secrets:\n#   - name: github_token\n#     source_file: ~/.config/kennel/github_token\n#     env: GH_TOKEN",
+	edit(t, root, ".kennel/config.yaml", "# secrets:\n#   - name: registry_read_token\n#     source_file: ~/.config/kennel/registry_read_token\n#     env: REGISTRY_TOKEN\n#     optional: true",
 		"secrets:\n  - name: github_token\n    source_file: ~/gh_token\n    env: GH_TOKEN")
 	// Editing the config makes the generated files stale until `init` is re-run: prepare says so.
 	stale, err := Run(Options{Root: root})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(strings.Join(stale.Warnings, "\n"), "run `kennel init`") {
-		t.Errorf("config edited but compose.yaml stale: prepare must warn: %v", stale.Warnings)
+	if !strings.Contains(strings.Join(stale.Stale, ","), ".devcontainer/compose.yaml") || !strings.Contains(strings.Join(stale.Warnings, "\n"), "`kennel init`") {
+		t.Errorf("config edited but compose.yaml stale: prepare must list it and warn: stale=%v warnings=%v", stale.Stale, stale.Warnings)
 	}
 	reinit(t, root)
 	res, err := Run(Options{Root: root})
@@ -577,6 +578,21 @@ func TestSessionRulesReachTheEffectivePolicyAndAreReported(t *testing.T) {
 	if !strings.Contains(strings.Join(res.Relaxations, "\n"), "session rule (not committed): allow registry.example.com") {
 		t.Errorf("a session rule must be listed with the active relaxations: %v", res.Relaxations)
 	}
+	// The agent's status line sees it at once: `kennel allow` runs prepare, which writes status.json.
+	if st := read(t, root, ".kennel/state/agent/status.json"); !strings.Contains(st, `"session rule (not committed): allow registry.example.com"`) {
+		t.Errorf("status.json does not carry the relaxation:\n%s", st)
+	}
+	// A session deny tightens the sandbox: it is not a relaxation.
+	if _, err := policyedit.ApplySession(root, policyedit.Edit{Action: policy.ActionDeny, Hosts: []string{"www.youtube.com"}}); err != nil {
+		t.Fatal(err)
+	}
+	res, err = Run(Options{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(res.Relaxations, "\n"), "youtube") {
+		t.Errorf("a session deny was reported as a relaxation: %v", res.Relaxations)
+	}
 }
 
 func TestPrepareKeepsTheGatewayImageItWasGiven(t *testing.T) {
@@ -589,5 +605,91 @@ func TestPrepareKeepsTheGatewayImageItWasGiven(t *testing.T) {
 	}
 	if !strings.Contains(read(t, root, ".kennel/state/compose.env"), "registry.example.com/gw@sha256:abc") {
 		t.Error("a later prepare reset the gateway image to the default")
+	}
+}
+
+// A shared config declares a credential with optional: true; a person without the file gets a
+// sandbox without it, and a note, instead of a refusal to start.
+func TestOptionalSecretAndPerPersonGitIdentity(t *testing.T) {
+	root := initialised(t, "go-http")
+	cfgPath := filepath.Join(root, ".kennel", "config.yaml")
+	b, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "\ngit:") {
+		t.Fatalf("the seed config must not carry a git identity block:\n%s", b)
+	}
+	add := "\nsecrets:\n  - {name: github_token, source_file: ~/.nonexistent-kennel-test/github_token, env: GH_TOKEN, optional: true}\n"
+	if err := os.WriteFile(cfgPath, append(b, []byte(add)...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	global := t.TempDir()
+	if err := os.WriteFile(filepath.Join(global, "config.yaml"), []byte("version: 1\ngit: {user_name: \"Ada Lovelace\", user_email: ada@example.com}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reinit(t, root)
+	res, err := Run(Options{Root: root, GlobalConfigDir: global})
+	if err != nil {
+		t.Fatalf("an absent optional secret must not stop prepare: %v", err)
+	}
+	if !strings.Contains(strings.Join(res.Notes, "\n"), `secret "github_token"`) {
+		t.Errorf("the person should be told the agent does not get it: %v", res.Notes)
+	}
+	ov := read(t, root, ".kennel/state/compose.override.yaml")
+	if strings.Contains(ov, "/run/secrets/github_token") {
+		t.Errorf("an absent optional secret must not be mounted:\n%s", ov)
+	}
+	// The identity reaches the agent through the per-session override, never the committed files.
+	if !strings.Contains(ov, `GIT_AUTHOR_NAME: "Ada Lovelace"`) || !strings.Contains(ov, `GIT_COMMITTER_EMAIL: "ada@example.com"`) {
+		t.Errorf("the git identity is missing from the override:\n%s", ov)
+	}
+	for _, f := range []string{".devcontainer/compose.yaml", ".kennel/config.yaml"} {
+		if c := read(t, root, f); strings.Contains(c, "Ada Lovelace") || strings.Contains(c, "ada@example.com") {
+			t.Errorf("a personal git identity leaked into the committed %s", f)
+		}
+	}
+	if c := read(t, root, ".devcontainer/compose.yaml"); !strings.Contains(c, `KENNEL_SECRETS_ENV: "?github_token:GH_TOKEN"`) {
+		t.Errorf("the entrypoint must be told the secret is optional")
+	}
+}
+
+// No identity configured anywhere in kennel: the agent commits as the person's own git does, read
+// from git on the host (two values only), and still only through the per-session override.
+func TestGitIdentityFromTheHost(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	gc := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(gc, []byte("[user]\n\tname = Grace Hopper\n\temail = grace@example.com\n[alias]\n\tx = !echo never-forwarded\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", gc)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	root := initialised(t, "go-http")
+	res, err := Run(Options{Root: root, GlobalConfigDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ov := read(t, root, ".kennel/state/compose.override.yaml")
+	if !strings.Contains(ov, `GIT_AUTHOR_NAME: "Grace Hopper"`) || !strings.Contains(ov, `GIT_AUTHOR_EMAIL: "grace@example.com"`) {
+		t.Errorf("the host's git identity did not reach the agent:\n%s", ov)
+	}
+	if strings.Contains(ov, "never-forwarded") || strings.Contains(read(t, root, ".devcontainer/compose.yaml"), "Grace") {
+		t.Error("only name and email may leave the host's git config, and only into the override")
+	}
+	if !strings.Contains(strings.Join(res.Notes, "\n"), "commits as Grace Hopper <grace@example.com> (from your git config)") {
+		t.Errorf("the person should see which identity the agent uses: %v", res.Notes)
+	}
+	// A kennel setting wins over the host's.
+	global := t.TempDir()
+	if err := os.WriteFile(filepath.Join(global, "config.yaml"), []byte("version: 1\ngit: {user_name: Ada, user_email: ada@example.com}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(Options{Root: root, GlobalConfigDir: global}); err != nil {
+		t.Fatal(err)
+	}
+	if ov := read(t, root, ".kennel/state/compose.override.yaml"); !strings.Contains(ov, `GIT_AUTHOR_NAME: "Ada"`) || strings.Contains(ov, "Grace") {
+		t.Errorf("a configured identity must win:\n%s", ov)
 	}
 }

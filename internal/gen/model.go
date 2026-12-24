@@ -2,6 +2,7 @@ package gen
 
 import (
 	"fmt"
+	"net/url"
 	"path"
 	"sort"
 	"strings"
@@ -60,11 +61,16 @@ type Data struct {
 	ClaudeVersion string
 	ClaudePinned  bool // a kennel-held lockfile exists for ClaudeVersion
 
+	OpenSpecVersion string // every agent image carries OpenSpec, from a kennel-held lockfile
+
 	AptPackages []string
 	Caches      []CacheVolume
 	Ports       []int
 	Env         []KV // agent environment, sorted by key
 	ImageName   string
+
+	// AgentKit is baked into the agent image (decisions/0013).
+	AgentKit []KitFile
 
 	// MCP servers, sorted by name.
 	MCP []MCPView
@@ -88,7 +94,7 @@ func NewData(in Inputs) (*Data, error) {
 	if project == "" {
 		return nil, fmt.Errorf("gen: config has no project name")
 	}
-	d := &Data{Cfg: c, Project: project, Layout: LayoutFor(c), Pins: pins.All(), ImageName: "kennel-" + project + "-agent:local"}
+	d := &Data{Cfg: c, Project: project, Layout: LayoutFor(c), Pins: pins.All(), ImageName: "kennel-" + project + "-agent:local", OpenSpecVersion: pins.OpenSpecVersion}
 
 	// Stacks.
 	if c.Stacks.Auto {
@@ -137,7 +143,12 @@ func NewData(in Inputs) (*Data, error) {
 	d.Secrets = append([]config.Secret(nil), c.Secrets...)
 	sort.Slice(d.Secrets, func(i, j int) bool { return d.Secrets[i].Name < d.Secrets[j].Name })
 	d.SecretsEnv = secretsEnv(d.Secrets)
-	d.MCP = mcpViews(c)
+	d.MCP = mcpViews(c, project)
+	kit, err := agentKit(d.Claude)
+	if err != nil {
+		return nil, err
+	}
+	d.AgentKit = kit
 	d.Env = agentEnv(d)
 	d.Hints = in.Plan.BindHints
 	return d, nil
@@ -240,7 +251,7 @@ func aptPackages(d *Data, r *detect.Result) []string {
 				}
 			}
 		case "dotnet":
-			add("libicu72", "libssl3", "zlib1g", "libgcc-s1", "libstdc++6")
+			add("libicu76", "libssl3t64", "zlib1g", "libgcc-s1", "libstdc++6") // trixie names; scripts/update-pins.sh checks them
 		case "ruby":
 			add("build-essential", "ruby-full", "libssl-dev", "libyaml-dev", "zlib1g-dev")
 		case "php":
@@ -259,7 +270,11 @@ func aptPackages(d *Data, r *detect.Result) []string {
 func secretsEnv(secrets []config.Secret) string {
 	var parts []string
 	for _, s := range secrets {
-		parts = append(parts, s.Name+":"+s.Env)
+		name := s.Name
+		if s.Optional {
+			name = "?" + name // the entrypoint skips it when it was not mounted
+		}
+		parts = append(parts, name+":"+s.Env)
 	}
 	return strings.Join(parts, ";")
 }
@@ -313,15 +328,15 @@ func agentEnv(d *Data) []KV {
 		env["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1"
 		env["DOTNET_NOLOGO"] = "1"
 	}
-	if c.Git.UserName != "" {
-		env["GIT_AUTHOR_NAME"], env["GIT_COMMITTER_NAME"] = c.Git.UserName, c.Git.UserName
-	}
-	if c.Git.UserEmail != "" {
-		env["GIT_AUTHOR_EMAIL"], env["GIT_COMMITTER_EMAIL"] = c.Git.UserEmail, c.Git.UserEmail
-	}
+	// The git identity is per person: it goes into the per-session override (GitEnv), never into the
+	// committed compose.yaml.
 	if d.SecretsEnv != "" {
 		env["KENNEL_SECRETS_ENV"] = d.SecretsEnv
 	}
+	// What this container started with, frozen at creation (compose.env, written by `prepare`):
+	// kennel-status compares them with the host's current status.json (decisions/0013).
+	env["KENNEL_STARTED_KENNEL"] = "${KENNEL_BUILD:-}"
+	env["KENNEL_STARTED_IMAGE"] = "${KENNEL_AGENT_IMAGE:-}"
 	for k, v := range c.Agent.Env { // validated: cannot override anything set above
 		env[k] = v
 	}
@@ -362,6 +377,18 @@ type MCPView struct {
 	// by StageUID:StageGID (the server for a local server, kennel's proxy for a remote one).
 	Staged             bool
 	StageUID, StageGID int
+	// Build is the build context of a server image kennel builds itself (the browser), relative to
+	// the compose file; empty for a pulled image.
+	Build string
+	// EgressNet is the network the egress forwarder reaches its targets on: the shared egress bridge,
+	// or for the browser the sandbox network, where its only targets are the agent's ports.
+	EgressNet string
+	// Tmp is the size of the server's /tmp tmpfs.
+	Tmp string
+	// HostGateway: a remote server addressed as host.docker.internal (a service on the machine
+	// running Docker). Docker Desktop resolves that name itself; Linux Docker Engine only for a
+	// container given it, so this proxy, and nothing else, is.
+	HostGateway bool
 }
 
 // SecretsService stages the server's secrets; SecretsVolume holds them.
@@ -382,11 +409,18 @@ func (m MCPView) EgressService() string { return "mcpegress-" + m.Name }
 // Network is the server's own internal network.
 func (m MCPView) Network() string { return "mcp-" + m.Name }
 
-func mcpViews(c *config.Config) []MCPView {
+func mcpViews(c *config.Config, project string) []MCPView {
 	ids := c.MCPServerIDs()
 	var out []MCPView
-	for _, s := range c.MCP.Servers {
-		v := MCPView{Name: s.Name, Remote: s.IsRemote(), Image: s.Image, Port: s.ProxyPort(), URL: s.URL(), Memory: s.EffectiveMemory(), Pids: s.EffectivePids()}
+	for _, s := range c.Servers() {
+		v := MCPView{Name: s.Name, Remote: s.IsRemote(), Image: s.Image, Port: s.ProxyPort(), URL: s.URL(), Memory: s.EffectiveMemory(), Pids: s.EffectivePids(),
+			EgressNet: "egress", Tmp: "256m"}
+		if s.Builtin == config.BrowserName {
+			v.Image, v.Build, v.EgressNet, v.Tmp = BrowserImage(project), "./browser", "sandbox", "1g"
+		}
+		if u, err := url.Parse(s.Remote); err == nil && s.IsRemote() && strings.EqualFold(u.Hostname(), config.HostDockerInternal) {
+			v.HostGateway = true
+		}
 		v.Staged = len(s.Secrets) > 0 || s.CAFile != ""
 		v.StageUID, v.StageGID = config.KennelUID, config.KennelUID
 		if id, ok := ids[s.Name]; ok {
@@ -426,6 +460,42 @@ func sortedKV(m map[string]string) []KV {
 		out = append(out, KV{k, m[k]})
 	}
 	return out
+}
+
+// BrowserImage is the tag `kennel up` builds the browser image as.
+func BrowserImage(project string) string { return "kennel-" + project + "-browser:local" }
+
+// BrowserName, BrowserPort, BrowserForwards and BrowserOrigins feed browser.Dockerfile.tmpl.
+func (d *Data) BrowserName() string { return config.BrowserName }
+
+// BrowserPort is the port Playwright MCP listens on.
+func (d *Data) BrowserPort() int { return config.BrowserPort }
+
+// BrowserForwards is "port=forward-name,..." for the relay.
+func (d *Data) BrowserForwards() string {
+	var out []string
+	for _, p := range d.browserPorts() {
+		out = append(out, fmt.Sprintf("%d=%s", p, config.BrowserForwardName(p)))
+	}
+	return strings.Join(out, ",")
+}
+
+// BrowserOrigins is Playwright MCP's --allowed-origins: the agent's ports on localhost.
+func (d *Data) BrowserOrigins() string {
+	var out []string
+	for _, p := range d.browserPorts() {
+		out = append(out, fmt.Sprintf("http://localhost:%d", p))
+	}
+	return strings.Join(out, ";")
+}
+
+func (d *Data) browserPorts() []int {
+	if d.Cfg.Browser == nil {
+		return nil
+	}
+	p := append([]int(nil), d.Cfg.Browser.Ports...)
+	sort.Ints(p)
+	return p
 }
 
 // KennelUser is the compose `user:` of kennel's own containers (gateway, MCP proxies, forwarders).

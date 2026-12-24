@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/middle-systems/kennel/internal/config"
 	"github.com/middle-systems/kennel/internal/policy"
 	"github.com/middle-systems/kennel/internal/policyedit"
 	"github.com/middle-systems/kennel/internal/scaffold"
@@ -279,4 +281,66 @@ func listenLoopback(t *testing.T) (net.Listener, int) {
 		t.Fatal(err)
 	}
 	return ln, ln.Addr().(*net.TCPAddr).Port
+}
+
+type infoRunner struct {
+	out string
+	err error
+}
+
+func (r infoRunner) Run(context.Context, string, ...string) ([]byte, error) {
+	return []byte(r.out), r.err
+}
+
+func TestCheckRuntimeExplainsAMissingRuntime(t *testing.T) {
+	const runtimes = `{"io.containerd.runc.v2":{"path":"runc"},"nvidia":{"path":"nvidia-container-runtime"},"runc":{"path":"runc"}}`
+	ctx := context.Background()
+
+	// Docker Desktop, as measured in spike S13: the reason and the way out, not compose's error.
+	err := CheckRuntime(ctx, infoRunner{out: runtimes + "|Docker Desktop\n"}, "runsc")
+	if err == nil {
+		t.Fatal("a missing runtime must stop up")
+	}
+	for _, want := range []string{`"runsc"`, "Docker Desktop", "io.containerd.runc.v2, nvidia, runc", "does not register custom runtimes", "remove hardening.runtime"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("missing %q in:\n%v", want, err)
+		}
+	}
+	// Elsewhere, how to register it.
+	if err := CheckRuntime(ctx, infoRunner{out: runtimes + "|Ubuntu 24.04 LTS"}, "runsc"); err == nil || !strings.Contains(err.Error(), "runsc install") {
+		t.Errorf("Linux hint missing: %v", err)
+	}
+	// Present, unset, or the engine cannot be asked: nothing to say.
+	for name, c := range map[string]struct {
+		r  infoRunner
+		rt string
+	}{
+		"registered":   {infoRunner{out: `{"runc":{},"runsc":{}}|Ubuntu`}, "runsc"},
+		"not set":      {infoRunner{out: runtimes + "|Docker Desktop"}, ""},
+		"engine error": {infoRunner{err: errors.New("boom")}, "runsc"},
+		"odd output":   {infoRunner{out: "<no value>|"}, "runsc"},
+	} {
+		if err := CheckRuntime(ctx, c.r, c.rt); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// The browser's forwarder is on sandbox by design (it dials the agent), so its name resolves in the
+// agent: check 13 must try to use it (connect to each forward port) instead of expecting no name.
+// Found live: the first version listed it as hidden and check 13 failed on every browser sandbox.
+func TestMCPVerifyForTheBrowser(t *testing.T) {
+	c := config.Default()
+	c.Browser = &config.Browser{Ports: []int{5173}}
+	servers, _ := mcpVerify(c)
+	if len(servers) != 1 {
+		t.Fatalf("%+v", servers)
+	}
+	s := servers[0]
+	if strings.Join(s.Hidden, ",") != "mcp-browser,preview-5173" {
+		t.Errorf("hidden: %v (the forwarder's own name resolves on sandbox and must not be here)", s.Hidden)
+	}
+	if strings.Join(s.Direct, ",") != "mcpegress-browser:5173" {
+		t.Errorf("direct: %v (the forwarder's ports must refuse the agent; agent:5173 is the agent itself)", s.Direct)
+	}
 }
